@@ -94,12 +94,33 @@ export function isAuthError(err: unknown): boolean {
     msg.includes('403') ||
     msg.includes('unauthorized') ||
     msg.includes('unauthenticated') ||
+    msg.includes('not authorized') ||
+    msg.includes('not allowed') ||
     msg.includes('invalid api key') ||
     msg.includes('invalid_api_key') ||
+    msg.includes('api key not valid') ||
+    msg.includes('api_key_invalid') ||
     msg.includes('incorrect api key') ||
     msg.includes('invalid x-api-key') ||
+    msg.includes('invalid key') ||
+    msg.includes('invalid_key') ||
+    msg.includes('bad api key') ||
+    msg.includes('key not found') ||
+    msg.includes('key expired') ||
+    msg.includes('expired') ||
+    msg.includes('revoked') ||
+    msg.includes('deactivated') ||
+    msg.includes('disabled') ||
+    msg.includes('suspended') ||
+    msg.includes('blocked') ||
     msg.includes('authentication') ||
+    msg.includes('invalid credentials') ||
+    msg.includes('bad credentials') ||
     msg.includes('permission denied') ||
+    msg.includes('access denied') ||
+    msg.includes('does not have access') ||
+    msg.includes('account_deactivated') ||
+    msg.includes('organization_restricted') ||
     msg.includes('forbidden')
   );
 }
@@ -161,9 +182,21 @@ export function isQuotaOrModelUnavailableError(err: unknown): boolean {
     msg.includes('too many requests') ||
     msg.includes('timed out') ||
     msg.includes('not found') ||
+    msg.includes('not_found') ||
+    msg.includes('model_not_found') ||
+    msg.includes('does not exist') ||
+    msg.includes('unsupported') ||
     msg.includes('unavailable') ||
     msg.includes('decommissioned') ||
-    msg.includes('deprecated')
+    msg.includes('deprecated') ||
+    msg.includes('502') ||
+    msg.includes('503') ||
+    msg.includes('504') ||
+    msg.includes('bad gateway') ||
+    msg.includes('econnreset') ||
+    msg.includes('etimedout') ||
+    msg.includes('fetch failed') ||
+    msg.includes('network')
   );
 }
 
@@ -678,6 +711,29 @@ export async function collectAllModelCandidates(
   return allCandidates.filter(c => !isModelExhausted(c.keyId, c.modelId));
 }
 
+export function isSimpleQuickPrompt(promptText: string): boolean {
+  const raw = (promptText || '').trim();
+  if (!raw) return true;
+  if (raw.length > 60) return false;
+  if (/```|https?:\/\/|[\\/][\w.-]+|\.(ts|tsx|js|jsx|py|rs|go|java|cpp|json|md|sql|sh)\b/i.test(raw)) {
+    return false;
+  }
+  const lower = raw.toLowerCase().replace(/[^\w\s'?]/g, ' ').replace(/\s+/g, ' ').trim();
+  const words = lower ? lower.split(' ') : [];
+  if (words.length > 8) return false;
+
+  const complexIntentPattern =
+    /\b(explain|analyze|analyse|architecture|design|debug|fix|refactor|write|create|build|implement|compare|contrast|why|research|summarize|summarise|prove|solve|calculate|code|script|function|class|error|bug|review|plan|strategy|essay|report|deep|detailed|comprehensive|step by step|algorithm|optimize|audit|security|deploy|release|test)\b/i;
+  if (complexIntentPattern.test(lower)) return false;
+
+  const greetingOrCasualPattern =
+    /^(hi+|hello+|hey+|yo+|sup|hiya|howdy|hola|namaste|good\s+(morning|afternoon|evening|night)|how\s+are\s+you(\s+doing)?|what'?s\s+up|thanks|thank\s+you|thx|ty|ok|okay|k|cool|nice|great|awesome|got\s+it|sure|yes|yeah|yep|no|nope|bye|goodbye|see\s+ya|ping|test|testing|who\s+are\s+you|what\s+is\s+your\s+name|what\s+can\s+you\s+do|help)\b/i;
+  if (greetingOrCasualPattern.test(lower)) return true;
+
+  // Any very short 1-4 word conversational message without complex intent
+  return words.length <= 4;
+}
+
 /**
  * Routes a turn strictly within the user's manually chosen workflow category ('turbo' | 'standard' | 'deep-thought'):
  * - Ranks models in that category by their Overview 0-100 score (best model first).
@@ -709,11 +765,10 @@ export async function routeTurnWithOverviewer(params: {
 
   if (pool.length === 0) return null;
 
-  const activeCategory: ModelCategory =
+  const requestedCategory: ModelCategory =
     workflowMode === 'turbo' || workflowMode === 'standard' || workflowMode === 'deep-thought'
       ? workflowMode
       : 'standard';
-  const taskType = mapCategoryToTaskType(activeCategory);
 
   const isManualModel = Boolean(
     requestedModel &&
@@ -721,6 +776,16 @@ export async function routeTurnWithOverviewer(params: {
       requestedModel !== 'default' &&
       requestedModel !== 'category-best'
   );
+
+  const downRoutedToTurbo =
+    !isManualModel &&
+    !params.hasAnyAttachment &&
+    !params.hasHeavyAttachments &&
+    requestedCategory !== 'turbo' &&
+    isSimpleQuickPrompt(params.promptText);
+
+  const activeCategory: ModelCategory = downRoutedToTurbo ? 'turbo' : requestedCategory;
+  const taskType = mapCategoryToTaskType(activeCategory);
 
   // Manual model selection: try the selected model on preferredKeyId first, then the SAME model on any other API key
   if (isManualModel && requestedModel) {
@@ -796,7 +861,9 @@ export async function routeTurnWithOverviewer(params: {
     candidates: finalCandidates,
     overviewerReplaced: [],
     decisionMs: Date.now() - startedAt,
-    usedHeuristic: false,
-    reason: `Overview #1 in ${activeCategory}: "${winner.modelId}" (${winnerScore}/100)`,
+    usedHeuristic: downRoutedToTurbo,
+    reason: downRoutedToTurbo
+      ? `Quick prompt auto-routed to Turbo: "${winner.modelId}" (${winnerScore}/100, saved from ${requestedCategory})`
+      : `Overview #1 in ${activeCategory}: "${winner.modelId}" (${winnerScore}/100)`,
   };
 }

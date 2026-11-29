@@ -93,26 +93,15 @@ const ChatbotMode: React.FC = () => {
   const [selectedKeyId, setSelectedKeyId] = useState<string>('');
   const [apiKeys, setApiKeys] = useState<any[]>([]);
   const [showKeySelector, setShowKeySelector] = useState(false);
-  const [selectedModel, setSelectedModel] = useState<string>(() => {
-    const saved = localStorage.getItem('exco:chat:preferred-model');
-    return saved && saved !== 'default' && saved !== 'auto' ? saved : 'category-best';
-  });
+  const [selectedModel, setSelectedModel] = useState<string>('category-best');
   const [preferredFailover, setPreferredFailover] = useState<boolean>(() => localStorage.getItem('exco:chat:preferred-failover') !== 'false');
   const [availableModels, setAvailableModels] = useState<any[]>([]);
   const [loadingModels, setLoadingModels] = useState(false);
   const [usageSummary, setUsageSummary] = useState<{ tokensUsed: number; tokenCap: number | null; requests: number; source: string } | null>(null);
   const [showModelSelector, setShowModelSelector] = useState(false);
   const [modelSearchQuery, setModelSearchQuery] = useState('');
-  const [workflowMode, setWorkflowMode] = useState<WorkflowSelection | null>(() => {
-    localStorage.removeItem('exco:chat:workflow-mode');
-    const saved = sessionStorage.getItem('exco:chat:workflow-mode');
-    if (saved === 'turbo' || saved === 'standard' || saved === 'deep-thought') return saved;
-    return null;
-  });
-  const [modelCategoryTab, setModelCategoryTab] = useState<ModelCategory>(() => {
-    const savedWf = sessionStorage.getItem('exco:chat:workflow-mode');
-    return savedWf === 'standard' || savedWf === 'deep-thought' ? savedWf : 'turbo';
-  });
+  const [workflowMode, setWorkflowMode] = useState<WorkflowSelection>('standard');
+  const [modelCategoryTab, setModelCategoryTab] = useState<ModelCategory>('standard');
   const [showModeSelector, setShowModeSelector] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
@@ -632,11 +621,6 @@ const ChatbotMode: React.FC = () => {
       return;
     }
 
-    if (!workflowMode) {
-      setShowModeSelector(true);
-      return;
-    }
-
     const content = input.trim();
     const filesToSend = [...attachedFiles];
     const effectiveContent =
@@ -1044,59 +1028,17 @@ const ChatbotMode: React.FC = () => {
                   text="Connect an API key in Settings to start coding, reviewing, and brainstorming with EXCO. Drop or attach any file format below."
                 />
               </div>
-              {apiKeys.length > 0 && !workflowMode ? (
-                <div className="mt-6 w-full max-w-2xl rounded-2xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-surface))] p-4 text-left shadow-lg">
-                  <p className="text-xs font-bold uppercase tracking-wider text-sky-600 dark:text-sky-400">
-                    Step 1 · Choose Your Workflow Mode
-                  </p>
-                  <p className="text-xs text-[rgb(var(--color-foreground))]/85 mt-1 leading-relaxed">
-                    Select <strong>Turbo</strong>, <strong>Standard</strong>, or <strong>Deep Thought</strong> to get started. EXCO automatically routes tasks to the top-ranked Overview model in your chosen mode and switches across API keys if a quota limit is reached.
-                  </p>
-                  <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    {WORKFLOW_CATEGORIES.map(wf => {
-                      const Icon = wf.id === 'turbo' ? Zap : wf.id === 'deep-thought' ? Brain : Sparkles;
-                      const topModel = getCategoryRankedModels(wf.id)[0];
-                      return (
-                        <button
-                          key={wf.id}
-                          type="button"
-                          onClick={() => {
-                            setWorkflowMode(wf.id);
-                            setModelCategoryTab(wf.id);
-                            setSelectedModel('category-best');
-                            sessionStorage.setItem('exco:chat:workflow-mode', wf.id);
-                            localStorage.setItem('exco:chat:preferred-model', 'category-best');
-                          }}
-                          className="p-3 rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-background))]/70 hover:bg-[rgb(var(--color-surface-hover))] text-left whitespace-normal transition-all flex flex-col gap-1.5"
-                        >
-                          <div className="flex items-center gap-2">
-                            <Icon className={cn('w-4 h-4 flex-shrink-0', wf.id === 'turbo' ? 'text-amber-400' : wf.id === 'deep-thought' ? 'text-purple-400' : 'text-sky-400')} />
-                            <span className="text-xs font-bold text-[rgb(var(--color-foreground))]">{wf.label}</span>
-                          </div>
-                          <p className="text-[11px] text-[rgb(var(--color-foreground-muted))] leading-snug">{wf.shortDesc}</p>
-                          {topModel && (
-                            <p className="text-[10px] font-mono text-emerald-400 truncate mt-auto pt-1">
-                              Top: {topModel.name || topModel.id} ({topModel.catScore}/100)
-                            </p>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : (
-                <div className="mt-6 flex flex-wrap gap-2 justify-center">
-                  {['Explain a concept', 'Write code', 'Debug an issue', 'Review code'].map(suggestion => (
-                    <button
-                      key={suggestion}
-                      onClick={() => { setInput(suggestion); textareaRef.current?.focus(); }}
-                      className="px-4 py-2 text-xs font-medium border border-[rgb(var(--color-border))] rounded-full bg-[rgb(var(--color-surface))] text-[rgb(var(--color-foreground))] hover:bg-[rgb(var(--color-surface-hover))] transition-colors"
-                    >
-                      {suggestion}
-                    </button>
-                  ))}
-                </div>
-              )}
+              <div className="mt-6 flex flex-wrap gap-2 justify-center">
+                {['Explain a concept', 'Write code', 'Debug an issue', 'Review code'].map(suggestion => (
+                  <button
+                    key={suggestion}
+                    onClick={() => { setInput(suggestion); textareaRef.current?.focus(); }}
+                    className="px-4 py-2 text-xs font-medium border border-[rgb(var(--color-border))] rounded-full bg-[rgb(var(--color-surface))] text-[rgb(var(--color-foreground))] hover:bg-[rgb(var(--color-surface-hover))] transition-colors"
+                  >
+                    {suggestion}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
@@ -1352,29 +1294,6 @@ const ChatbotMode: React.FC = () => {
               className="rounded-3xl"
             />
             <div className="relative z-10">
-            {apiKeys.length > 0 && !workflowMode && (messages.length > 0 || Boolean(conversationId)) && (
-              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl border border-amber-500/40 bg-amber-500/10 text-xs">
-                <span className="font-medium text-amber-700 dark:text-amber-300">Select a workflow mode to send messages:</span>
-                <div className="flex items-center gap-1.5">
-                  {WORKFLOW_CATEGORIES.map(wf => (
-                    <button
-                      key={wf.id}
-                      type="button"
-                      onClick={() => {
-                        setWorkflowMode(wf.id);
-                        setModelCategoryTab(wf.id);
-                        setSelectedModel('category-best');
-                        sessionStorage.setItem('exco:chat:workflow-mode', wf.id);
-                        localStorage.setItem('exco:chat:preferred-model', 'category-best');
-                      }}
-                      className="px-2.5 py-1 rounded-lg border border-[rgb(var(--color-border))] bg-[rgb(var(--color-surface))] hover:bg-[rgb(var(--color-surface-hover))] text-[11px] font-semibold"
-                    >
-                      {wf.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
             {/* Attached Files Chips (Supports Any Format) */}
             {attachedFiles.length > 0 && (
               <div className="flex flex-wrap gap-2 pb-2 mb-1.5 border-b border-[rgb(var(--color-border))]/50" onClick={e => e.stopPropagation()}>
@@ -1480,8 +1399,8 @@ const ChatbotMode: React.FC = () => {
                   <Plus className="w-4 h-4" />
                 </button>
 
-                {/* Show Add API Key button ONLY when no keys exist; once added, only models appear */}
-                {apiKeys.length === 0 ? (
+                {/* Show Add API Key button ONLY when no keys exist; models are selected automatically */}
+                {apiKeys.length === 0 && (
                   <button
                     type="button"
                     onClick={() => window.dispatchEvent(new CustomEvent('exco:open-sidebar-tool', { detail: { tool: 'api-keys' } }))}
@@ -1489,402 +1408,11 @@ const ChatbotMode: React.FC = () => {
                   >
                     <span>⚠️ Add API Key</span>
                   </button>
-                ) : (
-                  <div className="relative" ref={modelSelectorRef}>
-                    <button
-                      type="button"
-                      onClick={e => {
-                        e.stopPropagation();
-                        const nextOpen = !showModelSelector;
-                        setShowModelSelector(nextOpen);
-                        setShowKeySelector(false);
-                        setShowModeSelector(false);
-                        if (nextOpen) loadModelsAndUsage(selectedKeyId);
-                      }}
-                      className="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium text-[rgb(var(--color-foreground-muted))] hover:text-[rgb(var(--color-foreground))] hover:bg-[rgb(var(--color-surface-hover))] transition-colors"
-                      title="Select AI model"
-                    >
-                      <Cpu className="w-3.5 h-3.5 opacity-80" />
-                      <span className="max-w-[160px] truncate">
-                        {selectedModel === 'category-best'
-                          ? workflowMode
-                            ? activeCategoryTopModel
-                              ? `Best (${activeWorkflowLabel}): ${activeCategoryTopModel.name || activeCategoryTopModel.id}`
-                              : `Best in ${activeWorkflowLabel}`
-                            : 'Agent Models'
-                          : selectedModel}
-                      </span>
-                      {usageSummary && (
-                        <span className="text-[10px] font-mono opacity-75">
-                          {formatCompactTokens(usageSummary.tokensUsed)}/{formatCompactTokens(usageSummary.tokenCap)}
-                        </span>
-                      )}
-                      <ChevronDown className="w-3 h-3 opacity-60" />
-                    </button>
-
-                    {showModelSelector && (() => {
-                      const catalog = availableModels.filter(m => m.id !== 'auto');
-                      const query = modelSearchQuery.trim().toLowerCase();
-                      const categorized = catalog.map((m: any) => {
-                        const bench = computeModelBenchmarks(m);
-                        const cat = m.category || bench.category || classifyModelCategory(m);
-                        const catScore =
-                          m.categoryScores?.[modelCategoryTab] ??
-                          scoreModelForWorkflowCategory(bench.scores, bench.overallScore, modelCategoryTab);
-                        return {
-                          ...m,
-                          category: cat,
-                          overallScore: m.overallScore ?? bench.overallScore,
-                          catScore,
-                        };
-                      });
-                      const counts: Record<ModelCategory, number> = {
-                        turbo: categorized.filter(m => m.category === 'turbo').length,
-                        standard: categorized.filter(m => m.category === 'standard').length,
-                        'deep-thought': categorized.filter(m => m.category === 'deep-thought').length,
-                      };
-                      const filteredModels = categorized
-                        .filter(m => {
-                          if (m.category !== modelCategoryTab) return false;
-                          if (!query) return true;
-                          const wfLabel = WORKFLOW_CATEGORIES.find(w => w.id === m.category)?.label.toLowerCase() || '';
-                          return (
-                            (m.id || '').toLowerCase().includes(query) ||
-                            (m.name || '').toLowerCase().includes(query) ||
-                            (m.providerId || '').toLowerCase().includes(query) ||
-                            wfLabel.includes(query)
-                          );
-                        })
-                        .sort((a: any, b: any) => (b.catScore - a.catScore) || (b.overallScore - a.overallScore));
-                      const activeWorkflowInfo =
-                        WORKFLOW_CATEGORIES.find(w => w.id === modelCategoryTab) || WORKFLOW_CATEGORIES[0];
-                      const topInTab = filteredModels[0];
-
-                      return (
-                        <div
-                          className="absolute left-0 bottom-full mb-2 w-[26rem] max-w-[92vw] bg-[rgb(var(--color-surface))] border border-[rgb(var(--color-border))] rounded-xl shadow-2xl py-2 z-50 animate-scale-in overflow-hidden"
-                          style={getSegmentStyle(modelSelector)}
-                          onClick={e => e.stopPropagation()}
-                        >
-                          <VisualOverlay
-                            grain={modelSelector?.grain || globalFilter.grain}
-                            tintColor={modelSelector?.tintColor || globalFilter.tintColor || (globalFilter.preset === 'cyber-cyan' ? '#06b6d4' : '')}
-                            tintOpacity={modelSelector?.tintOpacity || globalFilter.tintOpacity}
-                            bgImage={modelSelector?.bgImage}
-                            bgImageOpacity={modelSelector?.bgImageOpacity}
-                            bgImageBlur={modelSelector?.bgImageBlur}
-                            bgImageFit={modelSelector?.bgImageFit}
-                          />
-                          <div className="relative z-10">
-                          <div className="px-3 pb-2 border-b border-[rgb(var(--color-border))] flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5">
-                              <div className="text-[11px] font-semibold text-[rgb(var(--color-foreground))] uppercase tracking-wider">
-                                Models ({filteredModels.length})
-                              </div>
-                              <InfoTip
-                                align="left"
-                                title={activeWorkflowInfo.label}
-                                text={activeWorkflowInfo.detail}
-                              />
-                              {usageSummary && (
-                                <div className="text-[11px] font-mono text-[rgb(var(--color-foreground-muted))] ml-1">
-                                  {formatCompactTokens(usageSummary.tokensUsed)}/{formatCompactTokens(usageSummary.tokenCap)}
-                                </div>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <label className="flex items-center gap-1 text-[11px] text-[rgb(var(--color-foreground-muted))] cursor-pointer" title="Automatically fall back if preferred model hits rate limit">
-                                <input
-                                  type="checkbox"
-                                  checked={preferredFailover}
-                                  onChange={e => {
-                                    const next = e.target.checked;
-                                    setPreferredFailover(next);
-                                    localStorage.setItem('exco:chat:preferred-failover', String(next));
-                                  }}
-                                  className="p-0"
-                                />
-                                <span>Fallback</span>
-                              </label>
-                              <button
-                                type="button"
-                                onClick={() => loadModelsAndUsage(selectedKeyId)}
-                                className="p-1 rounded hover:bg-[rgb(var(--color-surface-hover))] text-[rgb(var(--color-foreground-muted))]"
-                                title="Refresh models & token usage"
-                              >
-                                <RefreshCw className={cn('w-3.5 h-3.5', loadingModels && 'animate-spin')} />
-                              </button>
-                            </div>
-                          </div>
-
-                          {/* Search Bar */}
-                          <div className="px-3 py-2 border-b border-[rgb(var(--color-border))]">
-                            <div className="relative">
-                              <Search className="w-3.5 h-3.5 text-[rgb(var(--color-foreground-muted))] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                              <input
-                                type="text"
-                                value={modelSearchQuery}
-                                onChange={e => setModelSearchQuery(e.target.value)}
-                                placeholder="Filter models in category..."
-                                autoFocus
-                                className="w-full pl-8 pr-7 py-1.5 text-xs rounded-lg bg-[rgb(var(--color-background))] border border-[rgb(var(--color-border))] text-[rgb(var(--color-foreground))] focus:outline-none focus:border-sky-500"
-                              />
-                              {modelSearchQuery && (
-                                <button
-                                  type="button"
-                                  onClick={() => setModelSearchQuery('')}
-                                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[rgb(var(--color-foreground-muted))] hover:text-[rgb(var(--color-foreground))]"
-                                  title="Clear search"
-                                >
-                                  <X className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                            </div>
-
-                            {/* Single Active Category Tabs (renders only models in the selected category) */}
-                            <div className="mt-2 grid grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)_minmax(0,1.45fr)] gap-1.5">
-                              {WORKFLOW_CATEGORIES.map(wf => (
-                                <button
-                                  key={wf.id}
-                                  type="button"
-                                  onClick={() => {
-                                    setModelCategoryTab(wf.id);
-                                    setWorkflowMode(wf.id);
-                                    sessionStorage.setItem('exco:chat:workflow-mode', wf.id);
-                                  }}
-                                  className={cn(
-                                    'min-w-0 w-full overflow-hidden inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-md text-[11px] font-medium transition-colors border whitespace-nowrap',
-                                    modelCategoryTab === wf.id
-                                      ? 'bg-[rgb(var(--color-primary))] dark:bg-[rgb(var(--color-primary))]/65 border-slate-900/15 dark:border-white/20 text-[rgb(var(--color-primary-foreground))]'
-                                      : 'border-transparent text-[rgb(var(--color-foreground-muted))] hover:bg-[rgb(var(--color-surface-hover))]'
-                                  )}
-                                >
-                                  <span className="truncate">{wf.label}</span>
-                                  <span className="flex-shrink-0 text-[10px] opacity-80">({counts[wf.id]})</span>
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-
-                          <div className="max-h-64 overflow-y-auto py-1">
-                            {/* Column header */}
-                            <div className="px-3 py-1 grid grid-cols-[1fr_auto_auto] gap-2 text-[10px] font-semibold uppercase tracking-wider text-[rgb(var(--color-foreground-muted))]">
-                              <span>Model</span>
-                              <span>Used / Cap</span>
-                              <span>Tier</span>
-                            </div>
-
-                            <div
-                              role="button"
-                              tabIndex={0}
-                              onClick={() => {
-                                setSelectedModel('category-best');
-                                setWorkflowMode(modelCategoryTab);
-                                localStorage.setItem('exco:chat:preferred-model', 'category-best');
-                                sessionStorage.setItem('exco:chat:workflow-mode', modelCategoryTab);
-                                setShowModelSelector(false);
-                              }}
-                              onKeyDown={e => {
-                                if (e.key === 'Enter' || e.key === ' ') {
-                                  e.preventDefault();
-                                  setSelectedModel('category-best');
-                                  setWorkflowMode(modelCategoryTab);
-                                  localStorage.setItem('exco:chat:preferred-model', 'category-best');
-                                  sessionStorage.setItem('exco:chat:workflow-mode', modelCategoryTab);
-                                  setShowModelSelector(false);
-                                }
-                              }}
-                              className={cn(
-                                'w-full px-3 py-1.5 text-left text-xs grid grid-cols-[1fr_auto_auto] items-center gap-2 transition-colors cursor-pointer select-none',
-                                selectedModel === 'category-best'
-                                  ? 'bg-[rgb(var(--color-primary))] dark:bg-[rgb(var(--color-primary))]/65 text-[rgb(var(--color-primary-foreground))] font-semibold'
-                                  : 'text-[rgb(var(--color-foreground))] hover:bg-[rgb(var(--color-surface-hover))]'
-                              )}
-                            >
-                              <div className="flex items-center gap-1.5 min-w-0">
-                                <span className="truncate text-left">
-                                  Best in {activeWorkflowInfo.label}{topInTab ? ` · ${topInTab.name || topInTab.id}` : ''}
-                                </span>
-                                <InfoTip
-                                  align="left"
-                                  title={`Best in ${activeWorkflowInfo.label}`}
-                                  text="Uses the highest-scoring Overview model in this category and switches across API keys automatically if quota runs out."
-                                />
-                              </div>
-                              <span className="font-mono text-[11px] text-[rgb(var(--color-foreground-muted))]">
-                                {topInTab ? `${topInTab.catScore}/100` : usageSummary ? `${formatCompactTokens(usageSummary.tokensUsed)}/${formatCompactTokens(usageSummary.tokenCap)}` : 'Top'}
-                              </span>
-                              <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/15 text-emerald-500">
-                                Best
-                              </span>
-                            </div>
-
-                            {filteredModels.map((m: any) => {
-                              const usedStr = formatCompactTokens(m.tokensUsed || 0);
-                              const capStr = formatCompactTokens(m.tokenCap ?? m.contextWindow);
-                              const isFree = m.tier === 'free' || m.id.includes(':free');
-                              const sourceTag = m.keyName || m.providerDisplayName || getProviderDisplayName(m.providerId);
-                              return (
-                                <button
-                                  key={`${m.keyId || m.providerId}:${m.id}`}
-                                  type="button"
-                                  onClick={() => {
-                                    setSelectedModel(m.id);
-                                    if (m.keyId) {
-                                      setSelectedKeyId(m.keyId);
-                                      localStorage.setItem('exco:chat:preferred-key-id', m.keyId);
-                                    }
-                                    setWorkflowMode(modelCategoryTab);
-                                    localStorage.setItem('exco:chat:preferred-model', m.id);
-                                    sessionStorage.setItem('exco:chat:workflow-mode', modelCategoryTab);
-                                    setShowModelSelector(false);
-                                  }}
-                                  className={cn(
-                                    'w-full px-3 py-1.5 text-left text-xs grid grid-cols-[1fr_auto_auto] items-center gap-2 transition-colors',
-                                    selectedModel === m.id && (!m.keyId || m.keyId === selectedKeyId)
-                                      ? 'bg-[rgb(var(--color-primary))] dark:bg-[rgb(var(--color-primary))]/65 text-[rgb(var(--color-primary-foreground))] font-semibold'
-                                      : 'text-[rgb(var(--color-foreground))] hover:bg-[rgb(var(--color-surface-hover))]'
-                                  )}
-                                  title={`${m.id} · ${sourceTag} · Overview ${m.catScore}/100`}
-                                >
-                                  <span className="truncate flex items-center gap-1.5 min-w-0">
-                                    <span className="truncate">{m.name || m.id}</span>
-                                    <span className="px-1 py-0.2 rounded bg-sky-500/10 text-[9px] font-mono text-sky-400 flex-shrink-0">
-                                      {m.catScore}
-                                    </span>
-                                    {sourceTag && (
-                                      <span className="px-1.5 py-0.2 rounded bg-[rgb(var(--color-surface-hover))] text-[9px] text-[rgb(var(--color-foreground-muted))] flex-shrink-0">
-                                        {sourceTag}
-                                      </span>
-                                    )}
-                                  </span>
-                                  <span className="font-mono text-[11px] text-[rgb(var(--color-foreground-muted))]">
-                                    {usedStr}/{capStr}
-                                  </span>
-                                  <span
-                                    className={cn(
-                                      'px-1.5 py-0.5 rounded text-[10px] font-semibold text-center',
-                                      isFree ? 'bg-emerald-500/15 text-emerald-500' : 'bg-amber-500/15 text-amber-500'
-                                    )}
-                                  >
-                                    {isFree ? 'Free' : 'Paid'}
-                                  </span>
-                                </button>
-                              );
-                            })}
-
-                            {!loadingModels && filteredModels.length === 0 && (
-                              <p className="px-3 py-2 text-[11px] text-[rgb(var(--color-foreground-muted))]">
-                                {catalog.length === 0
-                                  ? 'No extra model catalog returned yet. Select Turbo, Standard, or Deep Thought to route using your active key.'
-                                  : 'No models match your search or category filter.'}
-                              </p>
-                            )}
-                          </div>
-                          </div>
-                        </div>
-                      );
-                    })()}
-                  </div>
                 )}
               </div>
 
-              {/* Right Actions: Workflow Pill, Mic, Submit Arrow Button */}
+              {/* Right Actions: Mic, Live Voice, Submit Arrow Button */}
               <div className="flex items-center gap-2 relative">
-                {/* Workflow Selector Pill */}
-                <div className="relative" ref={modeSelectorRef}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowModeSelector(!showModeSelector);
-                      setShowKeySelector(false);
-                      setShowModelSelector(false);
-                    }}
-                    className={cn(
-                      'flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition-colors',
-                      !workflowMode && apiKeys.length > 0
-                        ? 'text-amber-400 border border-amber-400/40 bg-amber-400/10 hover:bg-amber-400/15'
-                        : 'text-[rgb(var(--color-foreground-muted))] hover:text-[rgb(var(--color-foreground))] hover:bg-[rgb(var(--color-surface-hover))]'
-                    )}
-                    title="Select Turbo, Standard, or Deep Thought workflow mode"
-                  >
-                    {workflowMode === 'turbo' ? (
-                      <Zap className="w-3.5 h-3.5 text-amber-400" />
-                    ) : workflowMode === 'deep-thought' ? (
-                      <Brain className="w-3.5 h-3.5 text-purple-400" />
-                    ) : (
-                      <Sparkles className="w-3.5 h-3.5 text-sky-400" />
-                    )}
-                    <span>{activeWorkflowLabel}</span>
-                    <ChevronDown className="w-3 h-3 opacity-60" />
-                  </button>
-
-                  {/* Workflow Dropdown Menu */}
-                  {showModeSelector && (
-                    <div
-                      className="absolute right-0 bottom-full mb-2 w-72 bg-[rgb(var(--color-surface))] border border-[rgb(var(--color-border))] rounded-xl shadow-2xl py-1.5 z-50 animate-scale-in overflow-hidden"
-                      style={getSegmentStyle(modelSelector)}
-                    >
-                      <VisualOverlay
-                        grain={modelSelector?.grain || globalFilter.grain}
-                        tintColor={modelSelector?.tintColor || globalFilter.tintColor || (globalFilter.preset === 'cyber-cyan' ? '#06b6d4' : '')}
-                        tintOpacity={modelSelector?.tintOpacity || globalFilter.tintOpacity}
-                        bgImage={modelSelector?.bgImage}
-                        bgImageOpacity={modelSelector?.bgImageOpacity}
-                        bgImageBlur={modelSelector?.bgImageBlur}
-                        bgImageFit={modelSelector?.bgImageFit}
-                      />
-                      <div className="relative z-10">
-                      <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-[rgb(var(--color-foreground-muted))]">
-                        AI Workflow Mode
-                      </div>
-                      {WORKFLOW_CATEGORIES.map(modeItem => {
-                        const Icon =
-                          modeItem.id === 'turbo'
-                            ? Zap
-                            : modeItem.id === 'deep-thought'
-                            ? Brain
-                            : Sparkles;
-                        return (
-                          <div
-                            key={modeItem.id}
-                            role="button"
-                            tabIndex={0}
-                            onClick={() => {
-                              setWorkflowMode(modeItem.id);
-                              setModelCategoryTab(modeItem.id);
-                              sessionStorage.setItem('exco:chat:workflow-mode', modeItem.id);
-                              setShowModeSelector(false);
-                            }}
-                            onKeyDown={e => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault();
-                                setWorkflowMode(modeItem.id);
-                                setModelCategoryTab(modeItem.id);
-                                sessionStorage.setItem('exco:chat:workflow-mode', modeItem.id);
-                                setShowModeSelector(false);
-                              }
-                            }}
-                            className={cn(
-                              'w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer select-none',
-                              workflowMode === modeItem.id
-                                ? 'bg-[rgb(var(--color-primary))]/65 text-white font-semibold'
-                                : 'text-[rgb(var(--color-foreground))] hover:bg-[rgb(var(--color-surface-hover))]'
-                            )}
-                          >
-                            <span className="flex items-center gap-2 min-w-0 flex-1 text-left">
-                              <Icon className="w-4 h-4 flex-shrink-0" />
-                              <span className="font-semibold truncate">{modeItem.label}</span>
-                            </span>
-                            <InfoTip align="right" title={modeItem.label} text={modeItem.detail || modeItem.shortDesc} />
-                          </div>
-                        );
-                      })}
-                      </div>
-                    </div>
-                  )}
-                </div>
-
                 {/* Voice Input Button (Voice-to-Text) */}
                 <button
                   type="button"
@@ -1932,7 +1460,7 @@ const ChatbotMode: React.FC = () => {
                 {/* Send Button */}
                 <button
                   type="submit"
-                  disabled={(!input.trim() && attachedFiles.length === 0) || loading || streaming || (apiKeys.length > 0 && !workflowMode)}
+                  disabled={(!input.trim() && attachedFiles.length === 0) || loading || streaming}
                   className={cn(
                     'w-8 h-8 rounded-full flex items-center justify-center transition-all duration-200',
                     input.trim() || attachedFiles.length > 0

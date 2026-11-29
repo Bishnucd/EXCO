@@ -946,15 +946,18 @@ export function registerChatHandlers(): void {
       let usedProviderId = initialCandidate.providerId;
       let failoverCount = 0;
 
-      // Skip remaining candidates sharing an unauthorized key and switch silently in background
+      // Skip remaining candidates sharing a failed auth/invalid key and switch to next working candidate
       const failedAuthKeys = new Set<string>();
-      for (let attempt = 0; attempt < candidatesToTry.length && attempt < 10; attempt++) {
+      const failoverErrors: string[] = [];
+      let attemptsMade = 0;
+      for (let attempt = 0; attempt < candidatesToTry.length && attemptsMade < 14; attempt++) {
         if (isConversationAbortedOrDeleted(conversationId, abortController.signal)) {
           return { aborted: true, userMessage: null as any, assistantMessage: null as any };
         }
 
         const cand = candidatesToTry[attempt];
         if (failedAuthKeys.has(cand.keyId)) continue;
+        attemptsMade += 1;
         const profile = resolveApiKeyProfile(cand.keySecret, cand.providerId, cand.keyName);
         let endpointHost = cand.providerDisplayName;
         try {
@@ -1144,12 +1147,12 @@ export function registerChatHandlers(): void {
             tokens = { inputTokens: estIn, outputTokens: estOut, totalTokens: estIn + estOut };
           }
 
-          if (attempt > 0 && (cand.modelId !== initialCandidate.modelId || cand.keyId !== initialCandidate.keyId)) {
-            failoverCount = attempt;
-            // Suppress transition notices when the previous failure was silent background auth switching
-            if (!failedAuthKeys.has(initialCandidate.keyId)) {
-              failoverTransitionNote = `> ⚡ **Automatic Model Failover**: Limit reached on **${initialCandidate.modelId}**. Switched cleanly to **${finalModelId}** (${cand.providerDisplayName}).\n\n`;
-            }
+          if (attemptsMade > 1 && (cand.modelId !== initialCandidate.modelId || cand.keyId !== initialCandidate.keyId || failoverErrors.length > 0)) {
+            failoverCount = Math.max(1, attemptsMade - 1);
+            const reasonSummary = failoverErrors.length > 0
+              ? failoverErrors.join('; ')
+              : `Limit reached on **${initialCandidate.modelId}**`;
+            failoverTransitionNote = `> ⚡ **Automatic Model Failover**: ${reasonSummary}. Switched cleanly to **${finalModelId}** (${cand.providerDisplayName}).\n\n`;
           }
           updateConversation(conversationId, {
             modelId: finalModelId,
@@ -1169,17 +1172,23 @@ export function registerChatHandlers(): void {
             return { aborted: true, userMessage: null as any, assistantMessage: null as any };
           }
 
-          const hasNext = candidatesToTry.slice(attempt + 1).some(c => !failedAuthKeys.has(c.keyId) && c.keyId !== cand.keyId) || candidatesToTry.length > attempt + 1;
           const errStr = err instanceof Error ? err.message : String(err);
+          const shortErr = errStr.replace(/\s+/g, ' ').trim().slice(0, 180);
           if (isAuthError(err)) {
             failedAuthKeys.add(cand.keyId);
             markKeyAuthFailed(cand.keyId, errStr);
-          } else if (isQuotaOrModelUnavailableError(err)) {
+          } else {
             markModelExhausted(cand.keyId, cand.modelId, errStr);
           }
+          const hasNext = candidatesToTry.slice(attempt + 1).some(c => !failedAuthKeys.has(c.keyId));
           if ((isQuotaOrModelUnavailableError(err) || preferredFailover !== false) && hasNext) {
+            failoverErrors.push(`**${cand.modelId}** (${cand.providerDisplayName}): ${shortErr}`);
+            emitStatus(
+              `⚠️ ${cand.providerDisplayName} (${cand.modelId}) failed: ${shortErr} — switching to working model...`,
+              { modelId: cand.modelId, providerId: cand.providerId }
+            );
             console.warn(
-              `[Overviewer-Failover] ${cand.modelId} (${cand.providerId}) failed (${errStr}). Silently switching in background...`
+              `[Overviewer-Failover] ${cand.modelId} (${cand.providerId}) failed (${shortErr}). Switching to next candidate...`
             );
             continue;
           }
@@ -1889,15 +1898,17 @@ export function registerChatHandlers(): void {
       let failoverCount = 0;
       let lastErrorMsg = '';
       const failedVoiceAuthKeys = new Set<string>();
-      const maxAttempts = Math.min(candidatesToTry.length, 14);
+      const maxAttempts = Math.min(candidatesToTry.length, 16);
+      let attemptsMade = 0;
 
-      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      for (let attempt = 0; attempt < candidatesToTry.length && attemptsMade < maxAttempts; attempt++) {
         if (abortController.signal.aborted) {
           return { aborted: true, assistantText: '', modelId: usedModelId, providerId: usedProviderId };
         }
 
         const cand = candidatesToTry[attempt];
         if (failedVoiceAuthKeys.has(cand.keyId)) continue;
+        attemptsMade += 1;
         const profile = resolveApiKeyProfile(cand.keySecret, cand.providerId, cand.keyName);
         if (attempt > 0) {
           sendToRenderer('chat:voice-progress', {
@@ -2049,8 +2060,9 @@ export function registerChatHandlers(): void {
             return { aborted: true, assistantText: '', modelId: usedModelId, providerId: usedProviderId };
           }
           const errText = err instanceof Error ? err.message : String(err || 'Unknown error');
+          const shortErr = errText.replace(/\s+/g, ' ').trim().slice(0, 160);
           lastErrorMsg = errText;
-          console.warn(`[VoiceTurn] ${cand.modelId} (${cand.providerId}) failed: ${errText}`);
+          console.warn(`[VoiceTurn] ${cand.modelId} (${cand.providerId}) failed: ${shortErr}`);
           if (isAuthError(err)) {
             failedVoiceAuthKeys.add(cand.keyId);
             markKeyAuthFailed(cand.keyId, errText);
@@ -2059,6 +2071,14 @@ export function registerChatHandlers(): void {
           }
           const hasNext = candidatesToTry.slice(attempt + 1).some(c => !failedVoiceAuthKeys.has(c.keyId));
           if ((isQuotaOrModelUnavailableError(err) || input.preferredFailover !== false) && hasNext) {
+            sendToRenderer('chat:voice-progress', {
+              sessionId,
+              type: 'routing',
+              taskType,
+              modelId: cand.modelId,
+              providerId: cand.providerId,
+              statusText: `⚠️ ${cand.modelId} failed (${shortErr}) — switching to working model...`,
+            });
             continue;
           }
           return {

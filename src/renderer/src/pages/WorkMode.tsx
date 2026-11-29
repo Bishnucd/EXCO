@@ -30,6 +30,7 @@ import {
   Square,
   CheckCircle2,
   XCircle,
+  AlertTriangle,
   Loader2,
   Cpu,
   RefreshCw,
@@ -176,6 +177,11 @@ const WorkMode: React.FC = () => {
   const [runningAgent, setRunningAgent] = useState(false);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [agentStatusLine, setAgentStatusLine] = useState<string>('');
+  const [lastRunOutcome, setLastRunOutcome] = useState<{
+    status: 'done' | 'done-with-errors' | 'error';
+    summary: string;
+    timestamp: number;
+  } | null>(null);
   const [liveSteps, setLiveSteps] = useState<AgentStep[]>([]);
   const [openModelInfoId, setOpenModelInfoId] = useState<string | null>(null);
 
@@ -806,6 +812,7 @@ const WorkMode: React.FC = () => {
     if (!promptOverride) setInput('');
     setAttachedFiles([]);
     setLiveSteps([]);
+    setLastRunOutcome(null);
     setAgentStatusLine('Starting autonomous workspace agent...');
     setActiveRunId(runId);
     activeRunIdRef.current = runId;
@@ -844,11 +851,37 @@ const WorkMode: React.FC = () => {
 
       if (response?.userMessage && response?.assistantMessage) {
         const finalSteps: AgentStep[] = Array.isArray(response.steps) ? response.steps : [];
+        const failedStepCount = finalSteps.filter(s => s.status === 'error' || s.status === 'denied').length;
+        const completedStepCount = finalSteps.filter(s => s.status === 'completed').length;
+        const isMsgError =
+          response.assistantMessage.status === 'error' ||
+          String(response.assistantMessage.content || '').trim().startsWith('❌');
         setMessages(prev => [
           ...prev.filter(m => m.id !== tempUserId),
           { ...response.userMessage },
           { ...response.assistantMessage, steps: finalSteps },
         ]);
+        if (isMsgError) {
+          setLastRunOutcome({
+            status: 'error',
+            summary: String(response.assistantMessage.content || 'Workspace agent encountered an error.').replace(/^❌\s*\*\*Workspace Agent Error\*\*:\s*/i, '').slice(0, 180),
+            timestamp: Date.now(),
+          });
+        } else if (failedStepCount > 0) {
+          setLastRunOutcome({
+            status: 'done-with-errors',
+            summary: `Work finished with ${failedStepCount} step error${failedStepCount === 1 ? '' : 's'} (${completedStepCount}/${finalSteps.length} steps succeeded).`,
+            timestamp: Date.now(),
+          });
+        } else {
+          setLastRunOutcome({
+            status: 'done',
+            summary: finalSteps.length > 0
+              ? `Work completed successfully (${completedStepCount}/${finalSteps.length} steps succeeded).`
+              : 'Work completed successfully.',
+            timestamp: Date.now(),
+          });
+        }
       }
 
       if (effectiveFolders.length > 0) {
@@ -858,17 +891,23 @@ const WorkMode: React.FC = () => {
       if (activeRunIdRef.current !== runId) {
         return;
       }
+      const errMsg = err?.message || 'Unknown error';
       setMessages(prev => [
         ...prev,
         {
           id: `err-${Date.now()}`,
           conversationId: workConvId || 'work',
           role: 'assistant',
-          content: `❌ **Workspace Agent Failed**: ${err?.message || 'Unknown error'}`,
+          content: `❌ **Workspace Agent Failed**: ${errMsg}`,
           createdAt: Date.now(),
           status: 'error',
         },
       ]);
+      setLastRunOutcome({
+        status: 'error',
+        summary: `Work failed: ${errMsg}`,
+        timestamp: Date.now(),
+      });
     } finally {
       if (activeRunIdRef.current === runId) {
         setRunningAgent(false);
@@ -1274,7 +1313,35 @@ const WorkMode: React.FC = () => {
                         style={getSegmentStyle(assistantBubble)}
                       >
                         <div className="flex items-center justify-between gap-2 text-xs text-[rgb(var(--color-foreground-muted))]">
-                          <div>
+                          <div className="flex items-center flex-wrap gap-2">
+                            {(() => {
+                              const stepsArr = msg.steps || [];
+                              const failedSteps = stepsArr.filter(s => s.status === 'error' || s.status === 'denied').length;
+                              const doneSteps = stepsArr.filter(s => s.status === 'completed').length;
+                              const isErr = msg.status === 'error' || String(msg.content || '').trim().startsWith('❌');
+                              if (isErr) {
+                                return (
+                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-red-500/15 border border-red-500/35 text-red-400">
+                                    <XCircle className="w-3.5 h-3.5" />
+                                    <span>Work Failed</span>
+                                  </span>
+                                );
+                              }
+                              if (failedSteps > 0) {
+                                return (
+                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/15 border border-amber-500/35 text-amber-400">
+                                    <AlertTriangle className="w-3.5 h-3.5" />
+                                    <span>Completed with Errors ({doneSteps}/{stepsArr.length} steps)</span>
+                                  </span>
+                                );
+                              }
+                              return (
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 border border-emerald-500/35 text-emerald-400">
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>{stepsArr.length > 0 ? `Work Done · ${doneSteps}/${stepsArr.length} steps` : 'Work Done'}</span>
+                                </span>
+                              );
+                            })()}
                             {msg.modelId && (
                               <div className="relative inline-block" onPointerDown={e => e.stopPropagation()}>
                                 <button
@@ -1342,6 +1409,35 @@ const WorkMode: React.FC = () => {
                     </button>
                   </div>
                   {renderAgentStepsList(liveSteps, true)}
+                </div>
+              )}
+
+              {/* Explicit Run Outcome Banner (Done / Done with Errors / Failed) */}
+              {!runningAgent && lastRunOutcome && (
+                <div
+                  className={cn(
+                    'flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border text-xs',
+                    lastRunOutcome.status === 'done'
+                      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                      : lastRunOutcome.status === 'done-with-errors'
+                      ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                      : 'bg-red-500/10 border-red-500/30 text-red-300'
+                  )}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    {lastRunOutcome.status === 'done' && <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />}
+                    {lastRunOutcome.status === 'done-with-errors' && <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0" />}
+                    {lastRunOutcome.status === 'error' && <XCircle className="w-4 h-4 text-red-400 flex-shrink-0" />}
+                    <span className="font-medium truncate">{lastRunOutcome.summary}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setLastRunOutcome(null)}
+                    className="opacity-70 hover:opacity-100 flex-shrink-0"
+                    title="Dismiss status"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               )}
 
@@ -1593,8 +1689,8 @@ const WorkMode: React.FC = () => {
                     <Plus className="w-4 h-4" />
                   </button>
 
-                  {/* Show Add API Key button ONLY when no keys exist; once added, only models appear */}
-                  {apiKeys.length === 0 ? (
+                  {/* Show Add API Key button ONLY when no keys exist; once added, Agent Models is on the right */}
+                  {apiKeys.length === 0 && (
                     <button
                       type="button"
                       onClick={() => window.dispatchEvent(new CustomEvent('exco:open-sidebar-tool', { detail: { tool: 'api-keys' } }))}
@@ -1602,7 +1698,12 @@ const WorkMode: React.FC = () => {
                     >
                       <span>⚠️ Add API Key</span>
                     </button>
-                  ) : (
+                  )}
+                </div>
+
+                {/* Right Actions: Agent Models, Mic, Send */}
+                <div className="flex items-center gap-2 relative">
+                  {apiKeys.length > 0 && (
                     <div className="relative" ref={modelSelectorRef}>
                       <button
                         type="button"
@@ -1642,7 +1743,7 @@ const WorkMode: React.FC = () => {
                         const topInTab = categoryModels[0];
                         return (
                         <div
-                          className="absolute left-0 bottom-full mb-2 w-[26rem] max-w-[92vw] bg-[rgb(var(--color-surface))] border border-[rgb(var(--color-border))] rounded-xl shadow-2xl py-2 z-50 animate-scale-in overflow-hidden"
+                          className="absolute right-0 bottom-full mb-2 w-[26rem] max-w-[92vw] bg-[rgb(var(--color-surface))] border border-[rgb(var(--color-border))] rounded-xl shadow-2xl py-2 z-50 animate-scale-in overflow-hidden"
                           style={getSegmentStyle(modelSelector)}
                           onClick={e => e.stopPropagation()}
                         >
@@ -1814,87 +1915,6 @@ const WorkMode: React.FC = () => {
                       })()}
                     </div>
                   )}
-                </div>
-
-                {/* Right Actions: Workflow Mode, Mic, Send */}
-                <div className="flex items-center gap-2 relative">
-                  <div className="relative" ref={modeSelectorRef}>
-                    <button
-                      type="button"
-                      onClick={e => {
-                        e.stopPropagation();
-                        setShowModeSelector(prev => !prev);
-                        setShowKeySelector(false);
-                        setShowModelSelector(false);
-                      }}
-                      className={cn(
-                        'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition-colors whitespace-nowrap',
-                        !workflowMode && apiKeys.length > 0
-                          ? 'text-amber-400 border border-amber-400/40 bg-amber-400/10 hover:bg-amber-400/15'
-                          : 'text-[rgb(var(--color-foreground-muted))] hover:text-[rgb(var(--color-foreground))] hover:bg-[rgb(var(--color-surface-hover))]'
-                      )}
-                    >
-                      {workflowMode === 'turbo' ? (
-                        <Zap className="w-3.5 h-3.5 text-amber-400" />
-                      ) : workflowMode === 'deep-thought' ? (
-                        <Brain className="w-3.5 h-3.5 text-purple-400" />
-                      ) : (
-                        <Sparkles className="w-3.5 h-3.5 text-sky-400" />
-                      )}
-                      <span>{activeWorkflowLabel}</span>
-                      <ChevronDown className="w-3 h-3 opacity-60" />
-                    </button>
-
-                    {showModeSelector && (
-                      <div
-                        className="absolute right-0 bottom-full mb-2 w-72 bg-[rgb(var(--color-surface))] border border-[rgb(var(--color-border))] rounded-xl shadow-2xl py-1.5 z-50 animate-scale-in overflow-hidden"
-                        style={getSegmentStyle(modelSelector)}
-                        onClick={e => e.stopPropagation()}
-                      >
-                        <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-[rgb(var(--color-foreground-muted))]">
-                          Agent Workflow Mode
-                        </div>
-                        {WORKFLOW_CATEGORIES.map(modeItem => {
-                          const Icon =
-                            modeItem.id === 'turbo' ? Zap : modeItem.id === 'deep-thought' ? Brain : Sparkles;
-                          return (
-                            <div
-                              key={modeItem.id}
-                              role="button"
-                              tabIndex={0}
-                              onClick={() => {
-                                setWorkflowMode(modeItem.id);
-                                setModelCategoryTab(modeItem.id);
-                                sessionStorage.setItem('exco:work:workflow-mode', modeItem.id);
-                                setShowModeSelector(false);
-                              }}
-                              onKeyDown={e => {
-                                if (e.key === 'Enter' || e.key === ' ') {
-                                  e.preventDefault();
-                                  setWorkflowMode(modeItem.id);
-                                  setModelCategoryTab(modeItem.id);
-                                  sessionStorage.setItem('exco:work:workflow-mode', modeItem.id);
-                                  setShowModeSelector(false);
-                                }
-                              }}
-                              className={cn(
-                                'w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer select-none',
-                                workflowMode === modeItem.id
-                                  ? 'bg-[rgb(var(--color-primary))]/65 text-white font-semibold'
-                                  : 'text-[rgb(var(--color-foreground))] hover:bg-[rgb(var(--color-surface-hover))]'
-                              )}
-                            >
-                              <span className="flex items-center gap-2 min-w-0 flex-1 text-left">
-                                <Icon className="w-4 h-4 flex-shrink-0" />
-                                <span className="font-semibold truncate">{modeItem.label}</span>
-                              </span>
-                              <InfoTip align="right" title={modeItem.label} text={modeItem.detail || modeItem.shortDesc} />
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
 
                   {/* Voice Input Button (Voice-to-Text) */}
                   <button

@@ -30,6 +30,7 @@ import {
   collectAllModelCandidates,
   getModelQualityTier,
   isAuthError,
+  isQuotaOrModelUnavailableError,
   markKeyAuthFailed,
   markModelExhausted,
   routeTurnWithOverviewer,
@@ -843,6 +844,7 @@ export async function runWorkspaceAgent(input: RunWorkspaceAgentInput): Promise<
           : err instanceof Error
           ? err.message
           : String(err || 'Provider error');
+        const shortErr = errMsg.replace(/\s+/g, ' ').trim().slice(0, 180);
         const errMsgL = errMsg.toLowerCase();
         const isBillingExhausted =
           errMsgL.includes('add credits') ||
@@ -857,9 +859,16 @@ export async function runWorkspaceAgent(input: RunWorkspaceAgentInput): Promise<
           markModelExhausted(cand.keyId, cand.modelId, errMsg);
         }
         lastErr = new Error(errMsg);
-        if (preferredFailover === false) {
-          throw lastErr;
+        const hasNext = candidates.slice(i + 1).some(c => !failedAuthKeys.has(c.keyId));
+        if (hasNext && (isQuotaOrModelUnavailableError(err) || preferredFailover !== false)) {
+          emitAgentEvent({
+            runId,
+            type: 'status',
+            message: `⚠️ ${cand.providerId.toUpperCase()} (${cand.modelId}) failed: ${shortErr} — switching to working model...`,
+          });
+          continue;
         }
+        throw lastErr;
       } finally {
         clearTimeout(attemptTimer);
         clearInterval(heartbeat);
