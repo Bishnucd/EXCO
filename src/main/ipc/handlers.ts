@@ -1209,9 +1209,7 @@ export function registerChatHandlers(): void {
         return { aborted: true, userMessage: null as any, assistantMessage: null as any };
       }
 
-      if (failoverTransitionNote) {
-        assistantContent = failoverTransitionNote + assistantContent;
-      }
+      // Failover note is sent as metadata — not prepended to the response content
 
       const assistantMessage = createMessage({
         conversationId,
@@ -1230,11 +1228,13 @@ export function registerChatHandlers(): void {
         providerId: usedProviderId,
         taskType: decision.taskType,
         overviewerModelId: decision.overviewerUsed?.modelId,
+        failoverNote: failoverTransitionNote || undefined,
       });
 
       return {
         userMessage,
         assistantMessage,
+        failoverNote: failoverTransitionNote || undefined,
         routing: {
           taskType: decision.taskType,
           selectedModel: usedModelId,

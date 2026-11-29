@@ -27,6 +27,7 @@ import {
   Sparkles,
   FileText,
   AudioLines,
+  AlertTriangle,
 } from 'lucide-react';
 import { marked } from 'marked';
 import {
@@ -121,13 +122,18 @@ const ChatbotMode: React.FC = () => {
   const [liveRoutingStatus, setLiveRoutingStatus] = useState<string>('');
   const [streamingContent, setStreamingContent] = useState<string>('');
   const [openModelInfoId, setOpenModelInfoId] = useState<string | null>(null);
+  const [openFailoverInfoId, setOpenFailoverInfoId] = useState<string | null>(null);
+  const [failoverNotes, setFailoverNotes] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    if (!openModelInfoId) return;
-    const close = () => setOpenModelInfoId(null);
+    if (!openModelInfoId && !openFailoverInfoId) return;
+    const close = () => {
+      setOpenModelInfoId(null);
+      setOpenFailoverInfoId(null);
+    };
     document.addEventListener('pointerdown', close);
     return () => document.removeEventListener('pointerdown', close);
-  }, [openModelInfoId]);
+  }, [openModelInfoId, openFailoverInfoId]);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -138,6 +144,7 @@ const ChatbotMode: React.FC = () => {
   const justCreatedConvIdRef = useRef<string | null>(null);
   const deletedConversationsRef = useRef<Set<string>>(new Set());
   const activeRequestTokenRef = useRef<number>(0);
+  const pendingFailoverNoteRef = useRef<string | null>(null);
 
   useDismissOutside(showModelSelector, modelSelectorRef, () => setShowModelSelector(false));
   useDismissOutside(showModeSelector, modeSelectorRef, () => setShowModeSelector(false));
@@ -252,6 +259,10 @@ const ChatbotMode: React.FC = () => {
       if (ev.type === 'done') {
         setLiveRoutingStatus('');
         setStreamingContent('');
+        // Capture failover notice for collapsible display
+        if (ev.failoverNote && ev.conversationId) {
+          pendingFailoverNoteRef.current = ev.failoverNote;
+        }
       } else if (ev.type === 'chunk' && typeof ev.content === 'string') {
         setStreamingContent(ev.content);
       } else if (ev.statusText) {
@@ -696,6 +707,15 @@ const ChatbotMode: React.FC = () => {
         activeConversationIdRef.current !== targetConvId
       ) {
         return;
+      }
+
+      const failoverNote = (result as any)?.failoverNote || pendingFailoverNoteRef.current;
+      pendingFailoverNoteRef.current = null;
+      if (failoverNote && result.assistantMessage?.id) {
+        setFailoverNotes(prev => ({
+          ...prev,
+          [result.assistantMessage.id]: String(failoverNote),
+        }));
       }
 
       setMessages(prev => [
@@ -1158,6 +1178,7 @@ const ChatbotMode: React.FC = () => {
                           type="button"
                           onClick={e => {
                             e.stopPropagation();
+                            setOpenFailoverInfoId(null);
                             setOpenModelInfoId(prev => (prev === message.id ? null : message.id));
                           }}
                           className={cn(
@@ -1193,6 +1214,46 @@ const ChatbotMode: React.FC = () => {
                                 </span>
                               </div>
                             )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {failoverNotes[message.id] && (
+                      <div className="relative inline-block" onPointerDown={e => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          onClick={e => {
+                            e.stopPropagation();
+                            setOpenModelInfoId(null);
+                            setOpenFailoverInfoId(prev => (prev === message.id ? null : message.id));
+                          }}
+                          className={cn(
+                            'inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors',
+                            openFailoverInfoId === message.id
+                              ? 'bg-amber-500/20 border-amber-400/50 text-amber-300'
+                              : 'border-amber-400/30 bg-amber-500/10 text-amber-400 hover:bg-amber-500/20'
+                          )}
+                          title="View automatic model failover details"
+                        >
+                          <AlertTriangle className="w-3 h-3" />
+                          <span>Failover</span>
+                          <ChevronDown className={cn('w-3 h-3 transition-transform', openFailoverInfoId === message.id && 'rotate-180')} />
+                        </button>
+                        {openFailoverInfoId === message.id && (
+                          <div
+                            onClick={e => e.stopPropagation()}
+                            className="absolute left-0 top-full mt-1.5 z-40 w-[280px] sm:w-[340px] px-3 py-2.5 rounded-lg border border-amber-400/30 bg-[rgb(var(--color-surface))] shadow-2xl text-xs text-[rgb(var(--color-foreground))] animate-scale-in"
+                          >
+                            <div className="flex items-center gap-1.5 font-semibold text-amber-400 mb-1">
+                              <Zap className="w-3.5 h-3.5" />
+                              <span>Automatic Model Failover</span>
+                            </div>
+                            <p className="text-[11px] leading-relaxed text-[rgb(var(--color-foreground-muted))] break-words">
+                              {failoverNotes[message.id]
+                                .replace(/^>\s*⚡\s*\*\*Automatic Model Failover\*\*:\s*/i, '')
+                                .replace(/\*\*/g, '')
+                                .trim()}
+                            </p>
                           </div>
                         )}
                       </div>
@@ -1408,6 +1469,204 @@ const ChatbotMode: React.FC = () => {
                   >
                     <span>⚠️ Add API Key</span>
                   </button>
+                )}
+
+                {/* Model Selector — optional override, does NOT disable auto-fallback */}
+                {apiKeys.length > 0 && (
+                  <div className="relative" ref={modelSelectorRef}>
+                    <button
+                      type="button"
+                      onClick={e => {
+                        e.stopPropagation();
+                        const nextOpen = !showModelSelector;
+                        setShowModelSelector(nextOpen);
+                        setShowKeySelector(false);
+                        setShowModeSelector(false);
+                        if (nextOpen) loadModelsAndUsage(selectedKeyId);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[rgb(var(--color-foreground-muted))] hover:text-[rgb(var(--color-foreground))] hover:bg-[rgb(var(--color-surface-hover))] text-xs font-medium transition-colors whitespace-nowrap"
+                    >
+                      <Cpu className="w-3.5 h-3.5 text-sky-400" />
+                      <span className="truncate max-w-[160px]">
+                        {selectedModel === 'category-best'
+                          ? activeCategoryTopModel
+                            ? `Auto: ${activeCategoryTopModel.name || activeCategoryTopModel.id}`
+                            : 'Auto'
+                          : availableModels.find((m: any) => m.id === selectedModel)?.name || selectedModel}
+                      </span>
+                      <ChevronDown className="w-3 h-3 opacity-60" />
+                    </button>
+
+                    {showModelSelector && (() => {
+                      const activeCategoryMeta =
+                        WORKFLOW_CATEGORIES.find(w => w.id === modelCategoryTab) || WORKFLOW_CATEGORIES[0];
+                      const categoryModels = getCategoryRankedModels(modelCategoryTab).filter(
+                        (m: any) =>
+                          !modelSearchQuery ||
+                          `${m.id} ${m.name} ${m.keyName || ''} ${m.providerDisplayName || ''}`
+                            .toLowerCase()
+                            .includes(modelSearchQuery.toLowerCase())
+                      );
+                      const topInTab = categoryModels[0];
+                      return (
+                      <div
+                        className="absolute left-0 bottom-full mb-2 w-[26rem] max-w-[92vw] bg-[rgb(var(--color-surface))] border border-[rgb(var(--color-border))] rounded-xl shadow-2xl py-2 z-50 animate-scale-in overflow-hidden"
+                        style={getSegmentStyle(modelSelector)}
+                        onClick={e => e.stopPropagation()}
+                      >
+                        <div className="px-3 pb-2 border-b border-[rgb(var(--color-border))] flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[11px] font-semibold uppercase tracking-wider text-[rgb(var(--color-foreground-muted))]">
+                              Models ({categoryModels.length})
+                            </span>
+                            <InfoTip
+                              align="left"
+                              title={activeCategoryMeta.label}
+                              text={activeCategoryMeta.detail}
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => loadModelsAndUsage()}
+                            className="p-1 rounded hover:bg-[rgb(var(--color-surface-hover))]"
+                            title="Refresh models"
+                          >
+                            <RefreshCw className={cn('w-3 h-3', loadingModels && 'animate-spin')} />
+                          </button>
+                        </div>
+
+                        <div className="px-3 py-2 border-b border-[rgb(var(--color-border))] space-y-1.5">
+                          <input
+                            type="text"
+                            value={modelSearchQuery}
+                            onChange={e => setModelSearchQuery(e.target.value)}
+                            placeholder="Search models..."
+                            className="w-full px-2.5 py-1 text-xs rounded-md bg-[rgb(var(--color-background))]"
+                          />
+                          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)_minmax(0,1.45fr)] gap-1.5">
+                            {WORKFLOW_CATEGORIES.map(wf => {
+                              const wfCount = availableModels.filter((m: any) => m.id !== 'auto' && (m.category || classifyModelCategory(m)) === wf.id).length;
+                              return (
+                                <button
+                                  key={wf.id}
+                                  type="button"
+                                  onClick={() => setModelCategoryTab(wf.id)}
+                                  className={cn(
+                                    'min-w-0 w-full overflow-hidden inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-md text-[11px] font-medium transition-colors border whitespace-nowrap',
+                                    modelCategoryTab === wf.id
+                                      ? 'bg-[rgb(var(--color-primary))] dark:bg-[rgb(var(--color-primary))]/65 border-slate-900/15 dark:border-white/20 text-[rgb(var(--color-primary-foreground))]'
+                                      : 'border-transparent text-[rgb(var(--color-foreground-muted))] hover:bg-[rgb(var(--color-surface-hover))]'
+                                  )}
+                                >
+                                  <span className="truncate">{wf.label}</span>
+                                  <span className="flex-shrink-0 text-[10px] opacity-80">({wfCount})</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="max-h-60 overflow-y-auto p-1 space-y-0.5">
+                          <div
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => {
+                              setSelectedModel('category-best');
+                              localStorage.setItem('exco:chat:preferred-model', 'category-best');
+                              setShowModelSelector(false);
+                            }}
+                            onKeyDown={e => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                setSelectedModel('category-best');
+                                localStorage.setItem('exco:chat:preferred-model', 'category-best');
+                                setShowModelSelector(false);
+                              }
+                            }}
+                            className={cn(
+                              'w-full px-2.5 py-1.5 text-left text-xs rounded-lg flex items-center justify-between gap-2 cursor-pointer select-none transition-colors',
+                              selectedModel === 'category-best'
+                                ? 'bg-[rgb(var(--color-primary))] dark:bg-[rgb(var(--color-primary))]/65 text-[rgb(var(--color-primary-foreground))] font-semibold'
+                                : 'hover:bg-[rgb(var(--color-surface-hover))]'
+                            )}
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <Sparkles className="w-3 h-3 flex-shrink-0" />
+                              <span className="truncate text-left">
+                                Best (Auto){topInTab ? ` · ${topInTab.name || topInTab.id}` : ''}
+                              </span>
+                            </div>
+                            <span className="text-[10px] font-mono flex-shrink-0">
+                              {topInTab ? `${topInTab.catScore}/100` : 'Auto'}
+                            </span>
+                          </div>
+
+                          {categoryModels.map((m: any) => {
+                            const sourceTag = m.keyName || m.providerDisplayName || getProviderDisplayName(m.providerId);
+                            const isFree = m.tier === 'free' || m.id.includes(':free');
+                            return (
+                              <button
+                                key={`${m.keyId || m.providerId}:${m.id}`}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedModel(m.id);
+                                  if (m.keyId) {
+                                    setSelectedKeyId(m.keyId);
+                                    localStorage.setItem('exco:chat:preferred-key-id', m.keyId);
+                                  }
+                                  localStorage.setItem('exco:chat:preferred-model', m.id);
+                                  setShowModelSelector(false);
+                                }}
+                                className={cn(
+                                  'w-full px-2.5 py-1.5 text-left text-xs rounded-lg flex items-center justify-between gap-2',
+                                  selectedModel === m.id && (!m.keyId || m.keyId === selectedKeyId)
+                                    ? 'bg-[rgb(var(--color-primary))] dark:bg-[rgb(var(--color-primary))]/65 text-[rgb(var(--color-primary-foreground))] font-semibold'
+                                    : 'hover:bg-[rgb(var(--color-surface-hover))]'
+                                )}
+                                title={`${m.id} · ${sourceTag} · Score ${m.catScore}/100`}
+                              >
+                                <span className="truncate flex items-center gap-1.5 min-w-0">
+                                  <span className="truncate">{m.name || m.id}</span>
+                                  <span className="px-1 py-0.2 rounded bg-sky-500/10 text-[9px] font-mono text-sky-400 flex-shrink-0">
+                                    {m.catScore}
+                                  </span>
+                                  {sourceTag && (
+                                    <span className="px-1.5 py-0.2 rounded bg-[rgb(var(--color-surface-hover))] text-[9px] text-[rgb(var(--color-foreground-muted))] flex-shrink-0">
+                                      {sourceTag}
+                                    </span>
+                                  )}
+                                </span>
+                                <span
+                                  className={cn(
+                                    'px-1.5 py-0.5 rounded text-[10px] font-semibold flex-shrink-0',
+                                    isFree ? 'bg-emerald-500/15 text-emerald-500' : 'bg-amber-500/15 text-amber-500'
+                                  )}
+                                >
+                                  {isFree ? 'Free' : 'Paid'}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div className="px-3 pt-1.5 border-t border-[rgb(var(--color-border))] flex items-center justify-between text-[11px]">
+                          <span>Auto-failover on quota limit</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = !preferredFailover;
+                              setPreferredFailover(next);
+                              localStorage.setItem('exco:chat:preferred-failover', String(next));
+                            }}
+                            className={cn('px-2 py-0.5 rounded font-semibold', preferredFailover ? 'bg-emerald-500/15 text-emerald-400' : 'bg-slate-500/15')}
+                          >
+                            {preferredFailover ? 'ON' : 'OFF'}
+                          </button>
+                        </div>
+                      </div>
+                      );
+                    })()}
+                  </div>
                 )}
               </div>
 
