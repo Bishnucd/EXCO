@@ -6,7 +6,7 @@
 
 [![Release](https://img.shields.io/badge/Release-v0.1.0-00FF87?style=flat)](https://github.com/Bishnucd/EXCO/releases/latest) [![Electron](https://img.shields.io/badge/Electron-30.5-10B981?style=flat&logo=electron&logoColor=white)](.) [![React](https://img.shields.io/badge/React-18%20%2B%20Tailwind-34D399?style=flat&logo=react&logoColor=black)](.) [![License](https://img.shields.io/badge/License-MIT-047857?style=flat)](LICENSE)
 
-### EXCO — Local-First AI Workspace & Engineering Desktop App
+### EXCO — Local-First AI Workspace, Voice & Engineering Desktop App
 
 [**Download Windows Installer (`EXCO-0.1.0-Setup.exe`)**](https://github.com/Bishnucd/EXCO/releases/latest)
 
@@ -19,37 +19,57 @@
 
 <br/>
 
-- **Native Desktop AI Workspace**: Standalone Windows app combining chat and code workflows without browser limits.
-- **Dual Modes**: Switch instantly between **Chatbot Mode** (streaming chat & attachments) and **Work Mode** (project files, editor & terminal).
-- **Multi-Provider Freedom**: Connect Google Gemini, OpenAI, Anthropic, Groq, Mistral, OpenRouter, Ollama, or any custom OpenAI-compatible gateway.
-- **Zero-Mock Architecture**: Uses only your own API keys or local models—no shared keys or simulated outputs.
-- **Private & Local-First**: Conversations save locally in SQLite; API keys stay encrypted in Windows Credential Manager.
+EXCO is a native Windows desktop workspace that brings together **multi-provider AI chat**, **live offline neural voice conversations**, and a **sandboxed coding & project agent** in one fast, private application.
+
+- **Dual Workspaces**: Switch seamlessly between **Chatbot Mode** (rich conversations, file/image/audio attachments, and live voice chat) and **Work Mode** (multi-folder project explorer, integrated `xterm.js` terminal, and autonomous workspace agent).
+- **Your Keys Only**: Connects directly to the API keys you configure (Google Gemini, OpenAI, Anthropic, Groq, Mistral, OpenRouter, Ollama, or custom OpenAI-compatible endpoints) with zero shared, proxy, or synthetic keys.
+- **Bundled Offline Neural Voice**: Ships with **Kokoro-82M** ONNX built directly into the app (`10` curated voices: `5` Female, `5` Male) for studio-grade speech synthesis without cloud TTS quotas or rate limits.
+- **Private & Local-First**: Chats, settings, and voice caches live locally on your machine; API keys are encrypted in Windows Credential Manager (`keytar` / Electron `safeStorage`).
+
+</details>
+
+---
+
+<details open>
+<summary><b>Key Features</b></summary>
+
+<br/>
+
+- **Workflow Modes & 0–100 Model Overview**:
+  - Choose **Turbo** (speed), **Standard** (balanced), or **Deep Thought** (complex reasoning) on startup or in Live Voice Chat.
+  - Every available model is benchmarked (`0–100`) in **Overview** so EXCO automatically selects the top-ranked model for your chosen workflow.
+- **Same-Model Cross-Key Failover**:
+  - If a model hits a token or `429` quota limit on one API key, EXCO tries all of your other connected API keys for that **same model** first before moving to the next-best model in the category.
+- **Live Voice Chat (Offline Kokoro-82M Neural Engine)**:
+  - **10 Curated Bundled Voices (5 Female, 5 Male)**: Ranked `0–100` in **Settings → Voice** (`Heart` Grade A default), with instant Play/Stop previews and persistent local audio caching (`%APPDATA%\EXCO\voice-cache\`).
+  - **3-Second Silence Threshold**: Waits for at least 3 seconds of silence before ending recording and transcribing, so natural thinking pauses never cut you off mid-thought.
+  - **Always-On Barge-In**: Start speaking at any moment to interrupt EXCO immediately and begin your next turn.
+  - **Speech-Synced Text Reveal**: Responses stream onto the screen letter-by-letter in sync with the spoken audio rather than appearing ahead of the voice.
+- **Clean Workspace Organizer & Safe File Management**:
+  - Automatically organizes newly generated workspace files into clean folders (`config/`, `docs/`, `data/`, `assets/`).
+  - Supports multi-select checkboxes, bulk deletion, and safe **Recycle Bin** deletion directly from the Sidebar.
+- **Skills, MCP & Visual Customization**:
+  - Includes `780+` built-in `SKILL.md` workflows (`skills/`), external MCP server support, `100` curated wallpapers, and custom theme controls.
 
 </details>
 
 ---
 
 <details>
-<summary><b>How EXCO Works (Core Workflow)</b></summary>
+<summary><b>Architecture Overview</b></summary>
 
 <br/>
 
 ```text
-Renderer UI (React 18: Chatbot Mode • Work Mode • Settings)
+Renderer UI (React 18 · Chatbot Mode · Work Mode · Live Voice Chat · Settings)
    │  Typed contextBridge (window.exco)
    ▼
-Main Process (Zod IPC Validation • Keytar / AES-256-GCM Vault • SQLite WASM)
-   ├──▶ Model Router      — Auto / Turbo / Standard / Deep Thought + 429 Failover
-   ├──▶ Workspace & PTY   — Scoped folder guards + embedded node-pty xterm.js shell
-   └──▶ Skills & Updates  — 780+ built-in skills, MCP tools, background GitHub updater
+Main Process (Zod IPC Validation · Keytar / AES-256-GCM Vault · SQLite WASM)
+   ├──▶ Model Router        — Turbo / Standard / Deep Thought + Same-Model Cross-Key Failover
+   ├──▶ Kokoro-82M TTS      — Bundled ONNX Runtime (10 Curated Voices · Persistent Disk Cache)
+   ├──▶ Workspace & PTY     — Scoped Folder Sandbox + Clean Organizer + node-pty xterm.js Shell
+   └──▶ Skills & Updates    — 780+ Built-in Skills, MCP Tools, Background GitHub Updater
 ```
-
-- **1. Choose Mode & Attach Context**: Prompt with text, images, PDFs, audio/video, or code files in Chatbot or Work Mode.
-- **2. Route by Workflow**: Select **Auto**, **Turbo** (fast), **Standard** (balanced), or **Deep Thought** (reasoning), or pin any live model.
-- **3. Automatic Failover**: If a provider hits a `429` rate limit or quota cap and **Fallback** is on, EXCO switches to your next active key.
-- **4. Scoped Work Mode Execution**: Open one or more project folders under **Ask Every Time**, **Selected Workspace Access**, or **Full Access** with an integrated terminal.
-- **5. Skills, MCP & Customization**: Enable bundled skills (`skills/`), attach external MCP servers, and pick from **100 curated wallpapers** or custom backgrounds.
-- **6. Background Auto-Updates**: Checks GitHub Releases on startup and every 30 minutes; installs only when you click **Restart & Apply Update**.
 
 </details>
 
@@ -60,9 +80,9 @@ Main Process (Zod IPC Validation • Keytar / AES-256-GCM Vault • SQLite WASM)
 
 <br/>
 
-- **Step 1**: Open **Settings → API Keys** inside EXCO.
-- **Step 2**: Paste an API key (or choose **Ollama / Custom** to set a local URL); EXCO auto-detects the provider, encrypts the key, and loads its live models.
-- **Step 3**: Toggle **Fallback** to allow automatic cross-provider switching during rate limits.
+- **Step 1**: Open **Sidebar → API Keys** inside EXCO.
+- **Step 2**: Paste an API key (or choose **Ollama / Custom** for a local endpoint); EXCO detects the provider, encrypts the key locally, and loads its live models.
+- **Step 3**: Keep **Fallback** enabled to allow automatic same-model cross-key failover when a key reaches its quota.
 
 | Provider | Key / Endpoint Input | Where to Get Keys |
 | :--- | :--- | :--- |
