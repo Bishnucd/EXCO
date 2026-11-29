@@ -19,37 +19,27 @@
 
 <br/>
 
-EXCO is a native Windows desktop workspace that brings together **multi-provider AI chat**, **live offline neural voice conversations**, and a **sandboxed coding & project agent** in one fast, private application.
-
-- **Dual Workspaces**: Switch seamlessly between **Chatbot Mode** (rich conversations, file/image/audio attachments, and live voice chat) and **Work Mode** (multi-folder project explorer, integrated `xterm.js` terminal, and autonomous workspace agent).
-- **Your Keys Only**: Connects directly to the API keys you configure (Google Gemini, OpenAI, Anthropic, Groq, Mistral, OpenRouter, Ollama, or custom OpenAI-compatible endpoints) with zero shared, proxy, or synthetic keys.
-- **Bundled Offline Neural Voice**: Ships with **Kokoro-82M** ONNX built directly into the app (`10` curated voices: `5` Female, `5` Male) for studio-grade speech synthesis without cloud TTS quotas or rate limits.
-- **Private & Local-First**: Chats, settings, and voice caches live locally on your machine; API keys are encrypted in Windows Credential Manager (`keytar` / Electron `safeStorage`).
+- **Dual Desktop Workspace**: Switch between **Chatbot Mode** (streaming AI chat & live voice) and **Work Mode** (project files, sandboxed agent & integrated terminal).
+- **Your Keys Only**: Connects directly to your own API keys (Gemini, OpenAI, Anthropic, Groq, Mistral, OpenRouter, Ollama, or custom endpoints)—no shared, proxy, or synthetic keys.
+- **Bundled Offline Voice**: Ships with **Kokoro-82M** ONNX (`10` curated voices: `5` Female, `5` Male) for local neural speech with zero cloud TTS limits.
+- **Private & Local-First**: Chats and voice caches stay on your device; API keys are encrypted in Windows Credential Manager.
 
 </details>
 
 ---
 
-<details open>
+<details>
 <summary><b>Key Features</b></summary>
 
 <br/>
 
-- **Workflow Modes & 0–100 Model Overview**:
-  - Choose **Turbo** (speed), **Standard** (balanced), or **Deep Thought** (complex reasoning) on startup or in Live Voice Chat.
-  - Every available model is benchmarked (`0–100`) in **Overview** so EXCO automatically selects the top-ranked model for your chosen workflow.
-- **Same-Model Cross-Key Failover**:
-  - If a model hits a token or `429` quota limit on one API key, EXCO tries all of your other connected API keys for that **same model** first before moving to the next-best model in the category.
-- **Live Voice Chat (Offline Kokoro-82M Neural Engine)**:
-  - **10 Curated Bundled Voices (5 Female, 5 Male)**: Ranked `0–100` in **Settings → Voice** (`Heart` Grade A default), with instant Play/Stop previews and persistent local audio caching (`%APPDATA%\EXCO\voice-cache\`).
-  - **3-Second Silence Threshold**: Waits for at least 3 seconds of silence before ending recording and transcribing, so natural thinking pauses never cut you off mid-thought.
-  - **Always-On Barge-In**: Start speaking at any moment to interrupt EXCO immediately and begin your next turn.
-  - **Speech-Synced Text Reveal**: Responses stream onto the screen letter-by-letter in sync with the spoken audio rather than appearing ahead of the voice.
-- **Clean Workspace Organizer & Safe File Management**:
-  - Automatically organizes newly generated workspace files into clean folders (`config/`, `docs/`, `data/`, `assets/`).
-  - Supports multi-select checkboxes, bulk deletion, and safe **Recycle Bin** deletion directly from the Sidebar.
-- **Skills, MCP & Visual Customization**:
-  - Includes `780+` built-in `SKILL.md` workflows (`skills/`), external MCP server support, `100` curated wallpapers, and custom theme controls.
+- **Workflow Modes & 0–100 Model Overview**: Pick **Turbo**, **Standard**, or **Deep Thought**; EXCO selects the top-ranked Overview model for your workflow.
+- **Same-Model Cross-Key Failover**: On `429` or token limits, EXCO tries all your other keys for that **same model** before switching to the next-best model.
+- **Live Voice Chat (Kokoro-82M Offline)**:
+  - `10` ranked Kokoro-82M voices (`Heart` Grade A default) with Play/Stop previews and local disk caching (`%APPDATA%\EXCO\voice-cache\`).
+  - `3`-second silence threshold before transcribing, always-on barge-in interruption, and letter-by-letter speech-synced text reveal.
+- **Clean Workspace & Safe Delete**: Auto-organizes generated files (`config/`, `docs/`, `data/`, `assets/`) with multi-select checkboxes and Recycle Bin deletion.
+- **Skills, MCP & Themes**: `780+` built-in `SKILL.md` workflows, MCP server support, and `100` curated wallpapers.
 
 </details>
 
@@ -64,11 +54,11 @@ EXCO is a native Windows desktop workspace that brings together **multi-provider
 Renderer UI (React 18 · Chatbot Mode · Work Mode · Live Voice Chat · Settings)
    │  Typed contextBridge (window.exco)
    ▼
-Main Process (Zod IPC Validation · Keytar / AES-256-GCM Vault · SQLite WASM)
-   ├──▶ Model Router        — Turbo / Standard / Deep Thought + Same-Model Cross-Key Failover
-   ├──▶ Kokoro-82M TTS      — Bundled ONNX Runtime (10 Curated Voices · Persistent Disk Cache)
-   ├──▶ Workspace & PTY     — Scoped Folder Sandbox + Clean Organizer + node-pty xterm.js Shell
-   └──▶ Skills & Updates    — 780+ Built-in Skills, MCP Tools, Background GitHub Updater
+Main Process (Zod IPC · Keytar / AES-256-GCM Vault · SQLite WASM)
+   ├──▶ Model Router     — Turbo / Standard / Deep Thought + Same-Model Failover
+   ├──▶ Kokoro-82M TTS   — Bundled ONNX Runtime (10 Voices · Local Disk Cache)
+   ├──▶ Workspace & PTY  — Scoped Sandbox + Clean Organizer + xterm.js Shell
+   └──▶ Skills & Updates — 780+ Skills, MCP Tools, Background GitHub Updater
 ```
 
 </details>
@@ -76,24 +66,22 @@ Main Process (Zod IPC Validation · Keytar / AES-256-GCM Vault · SQLite WASM)
 ---
 
 <details>
-<summary><b>How to Add API Keys & Supported Providers</b></summary>
+<summary><b>API Keys & Supported Providers</b></summary>
 
 <br/>
 
-- **Step 1**: Open **Sidebar → API Keys** inside EXCO.
-- **Step 2**: Paste an API key (or choose **Ollama / Custom** for a local endpoint); EXCO detects the provider, encrypts the key locally, and loads its live models.
-- **Step 3**: Keep **Fallback** enabled to allow automatic same-model cross-key failover when a key reaches its quota.
+- Open **Sidebar → API Keys**, paste your key (or set an Ollama/Custom URL), and keep **Fallback** enabled for cross-key failover.
 
 | Provider | Key / Endpoint Input | Where to Get Keys |
 | :--- | :--- | :--- |
-| **Google Gemini** | Paste `AIza...` key (sent in headers only) | [aistudio.google.com](https://aistudio.google.com/) |
-| **OpenAI** | Paste `sk-...` key | [platform.openai.com/api-keys](https://platform.openai.com/api-keys) |
-| **Anthropic** | Paste `sk-ant-...` key | [console.anthropic.com](https://console.anthropic.com/) |
-| **Groq Cloud** | Paste `gsk_...` key | [console.groq.com](https://console.groq.com/) |
-| **Mistral AI** | Paste Mistral API key | [console.mistral.ai](https://console.mistral.ai/) |
-| **OpenRouter** | Paste `sk-or-...` key (`100+` models) | [openrouter.ai/keys](https://openrouter.ai/keys) |
-| **Ollama (Local)** | URL `http://localhost:11434` (offline, no key) | [ollama.com](https://ollama.com/) |
-| **Custom Gateway** | Custom Base URL + optional API key | Any OpenAI-compatible server |
+| **Google Gemini** | `AIza...` key | [aistudio.google.com](https://aistudio.google.com/) |
+| **OpenAI** | `sk-...` key | [platform.openai.com/api-keys](https://platform.openai.com/api-keys) |
+| **Anthropic** | `sk-ant-...` key | [console.anthropic.com](https://console.anthropic.com/) |
+| **Groq Cloud** | `gsk_...` key | [console.groq.com](https://console.groq.com/) |
+| **Mistral AI** | Mistral API key | [console.mistral.ai](https://console.mistral.ai/) |
+| **OpenRouter** | `sk-or-...` key | [openrouter.ai/keys](https://openrouter.ai/keys) |
+| **Ollama (Local)** | `http://localhost:11434` | [ollama.com](https://ollama.com/) |
+| **Custom Gateway** | Base URL + optional key | Any OpenAI-compatible server |
 
 </details>
 
@@ -104,7 +92,7 @@ Main Process (Zod IPC Validation · Keytar / AES-256-GCM Vault · SQLite WASM)
 
 <br/>
 
-- **Windows Installer**: Download and run [`EXCO-0.1.0-Setup.exe`](https://github.com/Bishnucd/EXCO/releases/latest) (1-click per-user install, Desktop & Start Menu shortcuts, auto-updates enabled).
+- **Windows Installer**: Download and run [`EXCO-0.1.0-Setup.exe`](https://github.com/Bishnucd/EXCO/releases/latest).
 - **Build from Source** *(Node.js 18+, npm 9+)*:
 
 ```bash
