@@ -1,6 +1,6 @@
 {
   "name": "exco",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "EXCO — Autonomous Engineering Intelligence Platform",
   "author": "EXCO Team",
   "license": "MIT",
@@ -174,3 +174,4 @@
     }
   }
 }
+

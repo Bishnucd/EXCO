@@ -91,3 +91,82 @@ export function encodeSamplesToWavBase64(chunks: Float32Array[], sourceRate: num
   }
   return btoa(binary);
 }
+
+export interface ChatFolderRef {
+  name: string;
+  path: string;
+}
+
+const CHAT_FOLDERS_PREFIX = 'exco:chat-folders:';
+const CHAT_CUSTOM_TITLE_PREFIX = 'exco:chat-custom-title:';
+
+export function deriveDefaultChatTitle(text: string, fallback = 'New Chat'): string {
+  const cleaned = (text || '')
+    .replace(/\[Voice Session\]/gi, '')
+    .replace(/[#*`>_~]/g, ' ')
+    .trim();
+  if (!cleaned) return fallback;
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return fallback;
+  const title = words.slice(0, 3).join(' ');
+  return title.length > 42 ? title.slice(0, 42).trim() : title;
+}
+
+export function getChatFolders(conversationId: string | undefined): ChatFolderRef[] {
+  if (!conversationId || typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(`${CHAT_FOLDERS_PREFIX}${conversationId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((f: any) => f && typeof f.path === 'string' && typeof f.name === 'string')
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function setChatFolders(conversationId: string, folders: ChatFolderRef[]): void {
+  if (!conversationId || typeof localStorage === 'undefined') return;
+  try {
+    if (folders.length === 0) {
+      localStorage.removeItem(`${CHAT_FOLDERS_PREFIX}${conversationId}`);
+    } else {
+      localStorage.setItem(`${CHAT_FOLDERS_PREFIX}${conversationId}`, JSON.stringify(folders));
+    }
+    window.dispatchEvent(new CustomEvent('exco:chat-folders-updated', { detail: { conversationId, folders } }));
+  } catch {}
+}
+
+export function addChatFolder(conversationId: string, folder: ChatFolderRef): ChatFolderRef[] {
+  const current = getChatFolders(conversationId);
+  const normalizedTarget = folder.path.replace(/[\\/]+$/, '').toLowerCase();
+  if (current.some(f => f.path.replace(/[\\/]+$/, '').toLowerCase() === normalizedTarget)) {
+    return current;
+  }
+  const next = [...current, { name: folder.name, path: folder.path }];
+  setChatFolders(conversationId, next);
+  return next;
+}
+
+export function removeChatFolder(conversationId: string, folderPath: string): ChatFolderRef[] {
+  const current = getChatFolders(conversationId);
+  const normalizedTarget = folderPath.replace(/[\\/]+$/, '').toLowerCase();
+  const next = current.filter(f => f.path.replace(/[\\/]+$/, '').toLowerCase() !== normalizedTarget);
+  setChatFolders(conversationId, next);
+  return next;
+}
+
+export function isChatTitleCustom(conversationId: string | undefined): boolean {
+  if (!conversationId || typeof localStorage === 'undefined') return false;
+  return localStorage.getItem(`${CHAT_CUSTOM_TITLE_PREFIX}${conversationId}`) === '1';
+}
+
+export function markChatTitleCustom(conversationId: string, custom = true): void {
+  if (!conversationId || typeof localStorage === 'undefined') return;
+  if (custom) {
+    localStorage.setItem(`${CHAT_CUSTOM_TITLE_PREFIX}${conversationId}`, '1');
+  } else {
+    localStorage.removeItem(`${CHAT_CUSTOM_TITLE_PREFIX}${conversationId}`);
+  }
+}

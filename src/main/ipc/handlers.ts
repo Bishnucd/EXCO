@@ -134,6 +134,8 @@ import {
   markModelExhausted,
   isQuotaOrModelUnavailableError,
   checkKeyPaidAccess,
+  isNonChatUtilityModel,
+  isModelExhausted,
   type RoutedCandidate,
 } from '@main/services/model-router';
 import {
@@ -2467,6 +2469,7 @@ export function registerProviderHandlers(): void {
     const localUsage = getTokenUsageByModel();
 
     const loadModelsForKey = async (entry: ApiKeyEntry): Promise<any[]> => {
+      if (entry.isValid === false) return [];
       const secret = await resolveSecret(entry);
       if (!secret) return [];
 
@@ -2559,10 +2562,18 @@ export function registerProviderHandlers(): void {
       const allowedSet = Array.isArray(gatewayUsageData?.allowedModels)
         ? new Set(gatewayUsageData.allowedModels.map((x: any) => String(x).toLowerCase()))
         : null;
+      const keyAllowsPaid = await checkKeyPaidAccess(resolvedType, secret, baseUrl, gatewayUsageData);
 
       return models
         .map(m => {
+          if (!m || !m.id) return null;
+          if (m.isAvailable === false || m.available === false) return null;
+          if (isNonChatUtilityModel(m.id, m.name || '')) return null;
+          if (isModelExhausted(entry.id, m.id)) return null;
           const resolvedTier = m.tier || inferModelTier(m, profile, secret);
+          if (resolvedTier === 'paid' && !keyAllowsPaid) {
+            return null;
+          }
           if (allowedSet && m.id !== 'auto' && !allowedSet.has(String(m.id).toLowerCase())) {
             return null;
           }

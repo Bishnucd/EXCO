@@ -27,7 +27,6 @@ import { useSettingsStore } from './stores/settingsStore';
 import { useWorkspaceStore } from './stores/workspaceStore';
 import { Sidebar } from './components/Sidebar';
 import { ChatbotMode } from './pages/ChatbotMode';
-import { WorkMode } from './pages/WorkMode';
 import { InfoPage } from './pages/InfoPage';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import { ConfigToolDrawer, type ConfigToolId } from './components/ConfigToolDrawer';
@@ -397,20 +396,14 @@ function App() {
               <RotateCw className="w-3.5 h-3.5" />
             </button>
           </div>
-          <h1 className="text-base font-semibold tracking-tight" style={{ color: titleSegment?.text || undefined }}>
-            {isInfoPage ? 'Info Page' : mode === 'chatbot' ? 'Chatbot' : 'Work Mode'}
-          </h1>
-          <span className="badge badge-primary text-xs">
-            {isInfoPage
-              ? 'Guide'
-              : mode === 'chatbot'
-              ? 'AI Chat'
-              : activeProject
-              ? effectiveFolders.length > 1
-                ? `${activeProject.name} (${effectiveFolders.length} folders)`
-                : activeProject.name
-              : workspace?.name || 'No Project'}
-          </span>
+          {isInfoPage && (
+            <>
+              <h1 className="text-base font-semibold tracking-tight" style={{ color: titleSegment?.text || undefined }}>
+                Info Page
+              </h1>
+              <span className="badge badge-primary text-xs">Guide</span>
+            </>
+          )}
         </div>
 
         {/* Top Right Tools & Window Controls */}
@@ -544,7 +537,7 @@ function App() {
             <Route path="/" element={<Navigate to="/chat" replace />} />
             <Route path="/chat" element={<ChatbotMode />} />
             <Route path="/chat/:id" element={<ChatbotMode />} />
-            <Route path="/work" element={<WorkMode />} />
+            <Route path="/work" element={<Navigate to="/chat" replace />} />
             <Route path="/info" element={<InfoPage />} />
             <Route path="*" element={<Navigate to="/chat" replace />} />
           </Routes>

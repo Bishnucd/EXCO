@@ -772,10 +772,8 @@ export async function routeTurnWithOverviewer(params: {
 
   if (rawPool.length === 0) return null;
 
-  const surfaceFiltered = surface
-    ? rawPool.filter(c => getModelSurface({ id: c.modelId, name: c.modelName }) === surface)
-    : rawPool;
-  const pool = surfaceFiltered.length > 0 ? surfaceFiltered : rawPool;
+  // Unified space: allow all accessible API models regardless of surface
+  const pool = rawPool;
 
   const requestedCategory: ModelCategory =
     workflowMode === 'turbo' || workflowMode === 'standard' || workflowMode === 'deep-thought'

@@ -28,6 +28,13 @@ import {
   FileText,
   AudioLines,
   AlertTriangle,
+  FolderOpen,
+  Shield,
+  ShieldAlert,
+  ShieldCheck,
+  Terminal,
+  CheckCircle2,
+  XCircle,
 } from 'lucide-react';
 import { marked } from 'marked';
 import {
@@ -37,7 +44,6 @@ import {
   classifyModelCategory,
   computeModelBenchmarks,
   compareModelsByRecencyAndScore,
-  getModelSurface,
   scoreModelForWorkflowCategory,
   getProviderDisplayName,
   WORKFLOW_CATEGORIES,
@@ -45,16 +51,25 @@ import {
   type ModelCategory,
   type WorkflowSelection,
 } from '@shared/utils';
-import type { VoiceSessionPayload } from '@shared/types';
+import type { PermissionLevel, VoiceSessionPayload } from '@shared/types';
 import { VisualOverlay } from '../components/VisualOverlay';
 import { InfoTip } from '../components/InfoTip';
 import { VoiceChatPopup } from '../components/VoiceChatPopup';
 import { VoiceTranscriptCard } from '../components/VoiceTranscriptCard';
 import { useVoiceSettingsStore } from '../stores/voiceSettingsStore';
+import { useWorkspaceStore } from '../stores/workspaceStore';
 import { useDismissOutside } from '../hooks/useDismissOutside';
 import { useThemeStore, getSegmentStyle, resolveActiveWallpaper } from '../stores/themeStore';
 import { buildActiveSkillContext } from '../stores/skillsStore';
 import { sanitizeHtml } from '../utils/sanitizeHtml';
+import {
+  deriveDefaultChatTitle,
+  getChatFolders,
+  addChatFolder,
+  removeChatFolder,
+  isChatTitleCustom,
+  type ChatFolderRef,
+} from '../utils/chatHelpers';
 
 // Configure marked for code highlighting
 marked.setOptions({
@@ -98,6 +113,15 @@ const ChatbotMode: React.FC = () => {
   const [showKeySelector, setShowKeySelector] = useState(false);
   const [selectedModel, setSelectedModel] = useState<string>('category-best');
   const [preferredFailover, setPreferredFailover] = useState<boolean>(() => localStorage.getItem('exco:chat:preferred-failover') !== 'false');
+  const [chatFolders, setChatFolders] = useState<ChatFolderRef[]>(() => getChatFolders(conversationId));
+  const [accessLevel, setAccessLevel] = useState<PermissionLevel>(() => {
+    const saved = localStorage.getItem('exco:access-limiter');
+    return saved === 'ask' || saved === 'selected-folder' || saved === 'full-access' ? saved : 'selected-folder';
+  });
+  const [showAccessMenu, setShowAccessMenu] = useState(false);
+  const accessMenuRef = useRef<HTMLDivElement>(null);
+  useDismissOutside(accessMenuRef, showAccessMenu, () => setShowAccessMenu(false));
+  const { loadFileTree } = useWorkspaceStore();
   const [availableModels, setAvailableModels] = useState<any[]>([]);
   const [loadingModels, setLoadingModels] = useState(false);
   const [usageSummary, setUsageSummary] = useState<{ tokensUsed: number; tokenCap: number | null; requests: number; source: string } | null>(null);
@@ -283,6 +307,84 @@ const ChatbotMode: React.FC = () => {
       unsubProgress?.();
     };
   }, []);
+
+  // Sync attached folders for the active conversation
+  useEffect(() => {
+    const syncFolders = () => {
+      const folders = getChatFolders(conversationId);
+      setChatFolders(folders);
+      folders.forEach(f => {
+        void loadFileTree(f.path);
+      });
+    };
+    syncFolders();
+    const onFoldersUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ conversationId?: string }>).detail;
+      if (!detail?.conversationId || detail.conversationId === conversationId) {
+        syncFolders();
+      }
+    };
+    window.addEventListener('exco:chat-folders-updated', onFoldersUpdated);
+    return () => window.removeEventListener('exco:chat-folders-updated', onFoldersUpdated);
+  }, [conversationId, loadFileTree]);
+
+  const handleSelectFolder = async () => {
+    try {
+      const folder = await window.exco.workspace.selectFolder();
+      if (!folder) return;
+      let targetConvId = conversationId;
+      if (!targetConvId) {
+        const activeKey = apiKeys.find((k: any) => k.id === selectedKeyId) || apiKeys[0];
+        const newConv = await window.exco.chat.createConversation({
+          title: folder.name || 'New Chat',
+          modelId: selectedModel === 'category-best' ? 'default' : selectedModel,
+          providerId: activeKey?.providerId || 'custom',
+        });
+        targetConvId = newConv.id;
+        justCreatedConvIdRef.current = targetConvId;
+        activeConversationIdRef.current = targetConvId;
+        setConversations(prev => [newConv, ...prev]);
+        navigate(`/chat/${newConv.id}`, { replace: true });
+      }
+      const nextFolders = addChatFolder(targetConvId, { name: folder.name, path: folder.path });
+      setChatFolders(nextFolders);
+      await loadFileTree(folder.path);
+      window.dispatchEvent(new CustomEvent('exco:conversations-updated'));
+      window.dispatchEvent(new CustomEvent('exco:expand-chat-folder', { detail: { conversationId: targetConvId } }));
+    } catch (err) {
+      console.error('Failed to select folder:', err);
+    }
+  };
+
+  const handleStartLiveVoiceChat = async () => {
+    if (voiceChatActive) {
+      window.dispatchEvent(new CustomEvent('exco:voice-chat-restore'));
+      return;
+    }
+    if (isRecording) {
+      cleanupAudioCapture();
+      setIsRecording(false);
+    }
+    setVoiceError(null);
+    if (!conversationId) {
+      try {
+        const activeKey = apiKeys.find((k: any) => k.id === selectedKeyId) || apiKeys[0];
+        const newConv = await window.exco.chat.createConversation({
+          title: 'New Chat',
+          modelId: selectedModel === 'category-best' ? 'default' : selectedModel,
+          providerId: activeKey?.providerId || 'custom',
+        });
+        justCreatedConvIdRef.current = newConv.id;
+        activeConversationIdRef.current = newConv.id;
+        setConversations(prev => [newConv, ...prev]);
+        window.dispatchEvent(new CustomEvent('exco:conversations-updated'));
+        navigate(`/chat/${newConv.id}`, { replace: true });
+      } catch (err) {
+        console.error('Failed to create chat for live voice:', err);
+      }
+    }
+    setVoiceChatActive(true);
+  };
 
   // Load messages, cancel pending spinner state, and restore composer focus when conversation changes
   useEffect(() => {
@@ -672,7 +774,7 @@ const ChatbotMode: React.FC = () => {
 
       if (!targetConvId) {
         // Create new conversation automatically when sending from unselected/empty state
-        const initialTitle = content ? content.slice(0, 50) : filesToSend[0]?.name || 'Attached File Chat';
+        const initialTitle = content ? deriveDefaultChatTitle(content) : filesToSend[0]?.name || 'New Chat';
         const newConv = await window.exco.chat.createConversation({
           title: initialTitle,
           modelId: selectedModel === 'category-best' ? 'default' : selectedModel,
@@ -688,6 +790,59 @@ const ChatbotMode: React.FC = () => {
         setConversations(prev => [newConv, ...prev]);
         window.dispatchEvent(new CustomEvent('exco:conversations-updated'));
         navigate(`/chat/${newConv.id}`, { replace: true });
+      } else if (content && !isChatTitleCustom(targetConvId)) {
+        const existingConv = conversations.find(c => c.id === targetConvId);
+        const existingTitle = (existingConv?.title || '').trim();
+        const folderNames = chatFolders.map(f => f.name.trim());
+        if (!existingTitle || existingTitle === 'New Chat' || existingTitle === 'New Conversation' || folderNames.includes(existingTitle)) {
+          const autoTitle = deriveDefaultChatTitle(content);
+          if (autoTitle && autoTitle !== existingTitle) {
+            await window.exco.chat.updateConversation({ id: targetConvId, updates: { title: autoTitle } }).catch(() => {});
+            setConversations(prev => prev.map(c => (c.id === targetConvId ? { ...c, title: autoTitle } : c)));
+            window.dispatchEvent(new CustomEvent('exco:conversations-updated'));
+          }
+        }
+      }
+
+      if (chatFolders.length > 0 && window.exco.work?.runAgent) {
+        const runId = `run-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        setLiveRoutingStatus(`Working in ${chatFolders[0].name}...`);
+        const workResult: any = await window.exco.work.runAgent({
+          runId,
+          conversationId: targetConvId,
+          workspacePath: chatFolders[0].path,
+          workspacePaths: chatFolders.map(f => f.path),
+          prompt: effectiveContent,
+          attachments: attachmentsPayload,
+          keyId: activeKey?.id,
+          modelId: selectedModel === 'category-best' ? undefined : selectedModel,
+          providerId,
+          preferredFailover,
+          workflowMode,
+          accessLevel,
+          skillContext: buildActiveSkillContext(effectiveContent),
+        });
+        if (
+          workResult?.aborted ||
+          activeRequestTokenRef.current !== reqToken ||
+          deletedConversationsRef.current.has(targetConvId) ||
+          activeConversationIdRef.current !== targetConvId
+        ) {
+          return;
+        }
+        if (workResult?.userMessage && workResult?.assistantMessage) {
+          setMessages(prev => [
+            ...prev.filter(m => m.id !== tempUserId),
+            workResult.userMessage,
+            workResult.assistantMessage,
+          ]);
+        }
+        chatFolders.forEach(f => {
+          void loadFileTree(f.path);
+        });
+        window.dispatchEvent(new CustomEvent('exco:conversations-updated'));
+        loadModelsAndUsage(activeKey?.id);
+        return;
       }
 
       const result = await window.exco.chat.sendMessage({
@@ -1323,11 +1478,22 @@ const ChatbotMode: React.FC = () => {
                 providerId: activeKey?.providerId || 'custom',
               });
               setVoiceChatActive(false);
+              const targetVoiceConvId = res?.conversationId || conversationId;
               if (res?.conversation && !conversationId) {
                 justCreatedConvIdRef.current = res.conversationId;
                 activeConversationIdRef.current = res.conversationId;
                 setConversations(prev => [res.conversation!, ...prev]);
                 navigate(`/chat/${res.conversationId}`, { replace: true });
+              }
+              if (targetVoiceConvId && !isChatTitleCustom(targetVoiceConvId)) {
+                const firstUtterance = payload?.turns?.find((t: any) => t?.text)?.text || '';
+                const existingConv = conversations.find(c => c.id === targetVoiceConvId);
+                const curTitle = (existingConv?.title || res?.conversation?.title || '').trim();
+                if (firstUtterance && (!curTitle || curTitle === 'New Chat' || curTitle === 'New Conversation' || curTitle === 'Voice Chat')) {
+                  const autoTitle = deriveDefaultChatTitle(firstUtterance, 'Voice Chat');
+                  await window.exco.chat.updateConversation({ id: targetVoiceConvId, updates: { title: autoTitle } }).catch(() => {});
+                  setConversations(prev => prev.map(c => (c.id === targetVoiceConvId ? { ...c, title: autoTitle } : c)));
+                }
               }
               if (res?.message) {
                 setMessages(prev => [...prev, res.message]);
@@ -1341,9 +1507,111 @@ const ChatbotMode: React.FC = () => {
         />
       )}
 
-      {/* Centered Floating Pill Prompt Composer (Matched to Work Mode) */}
+      {/* Centered Floating Pill Prompt Composer */}
       <div className="relative z-20 flex-shrink-0 px-4 md:px-8 pb-5 pt-2 bg-transparent">
         <div className="max-w-3xl mx-auto">
+          {/* Select Folder & Access Controls Strip Right Above Chat Input */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-2">
+            <div className="flex items-center gap-2 min-w-0 flex-wrap">
+              <button
+                type="button"
+                onClick={handleSelectFolder}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[rgb(var(--color-border))] bg-[rgb(var(--color-surface))]/80 hover:bg-[rgb(var(--color-surface-hover))] text-xs font-medium whitespace-nowrap flex-shrink-0 transition-colors"
+                title={
+                  chatFolders.length > 0
+                    ? `Attached folders: ${chatFolders.map(f => f.path).join(' | ')} — click to attach another folder`
+                    : 'Select a folder to give this chat folder access & file tree'
+                }
+              >
+                <FolderOpen className="w-3.5 h-3.5 text-[rgb(var(--color-accent-ink))]" />
+                <span className="max-w-[180px] truncate">
+                  {chatFolders.length > 1
+                    ? `${chatFolders[0].name} (+${chatFolders.length - 1})`
+                    : chatFolders.length === 1
+                    ? chatFolders[0].name
+                    : 'Select Folder'}
+                </span>
+              </button>
+
+              {chatFolders.map(f => (
+                <span
+                  key={f.path}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[rgb(var(--color-surface))]/70 border border-[rgb(var(--color-border))] text-[11px] text-[rgb(var(--color-foreground-muted))]"
+                  title={f.path}
+                >
+                  <span className="truncate max-w-[120px]">{f.name}</span>
+                  {conversationId && (
+                    <button
+                      type="button"
+                      onClick={() => setChatFolders(removeChatFolder(conversationId, f.path))}
+                      className="p-0.5 rounded-full hover:bg-red-500/15 hover:text-red-400"
+                      title={`Detach ${f.name}`}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </span>
+              ))}
+            </div>
+
+            {chatFolders.length > 0 && (
+              <div className="relative" ref={accessMenuRef}>
+                <button
+                  type="button"
+                  onClick={e => {
+                    e.stopPropagation();
+                    setShowAccessMenu(prev => !prev);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border border-sky-500/40 bg-sky-500/15 text-sky-400 transition-colors whitespace-nowrap flex-shrink-0"
+                  title="Folder Access Level"
+                >
+                  <Shield className="w-3.5 h-3.5 flex-shrink-0" />
+                  <span>
+                    {accessLevel === 'ask' ? 'Ask Every Time' : accessLevel === 'full-access' ? 'Turbo Folder' : 'Default'}
+                  </span>
+                  <ChevronDown className="w-3 h-3 opacity-75" />
+                </button>
+                {showAccessMenu && (
+                  <div
+                    className="absolute right-0 bottom-full mb-2 w-64 rounded-xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-surface))] shadow-2xl py-1.5 z-50 overflow-hidden animate-scale-in"
+                    style={getSegmentStyle(modelSelector)}
+                    onClick={e => e.stopPropagation()}
+                  >
+                    {(
+                      [
+                        { id: 'ask', label: 'Ask Every Time', icon: ShieldAlert },
+                        { id: 'selected-folder', label: 'Default (Ask Major)', icon: Shield },
+                        { id: 'full-access', label: 'Turbo (Folder Autonomous)', icon: ShieldCheck },
+                      ] as const
+                    ).map(tier => {
+                      const Icon = tier.icon;
+                      return (
+                        <button
+                          key={tier.id}
+                          type="button"
+                          onClick={() => {
+                            setAccessLevel(tier.id);
+                            localStorage.setItem('exco:access-limiter', tier.id);
+                            setShowAccessMenu(false);
+                          }}
+                          className={cn(
+                            'w-full px-3 py-2 text-left text-xs flex items-center gap-2 transition-colors',
+                            accessLevel === tier.id
+                              ? 'bg-[rgb(var(--color-primary))]/65 text-white font-semibold'
+                              : 'text-[rgb(var(--color-foreground))] hover:bg-[rgb(var(--color-surface-hover))]'
+                          )}
+                        >
+                          <Icon className="w-4 h-4 flex-shrink-0" />
+                          <span className="truncate">{tier.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
           <form
             onSubmit={handleSendMessage}
             onClick={() => textareaRef.current?.focus()}
@@ -1497,9 +1765,7 @@ const ChatbotMode: React.FC = () => {
                         {selectedModel === 'category-best'
                           ? (() => {
                               const nonAuto = availableModels.filter((m: any) => m && m.id && m.id !== 'auto');
-                              const surfaceModels = nonAuto.filter((m: any) => getModelSurface(m) === 'chat');
-                              const poolToUse = surfaceModels.length > 0 ? surfaceModels : nonAuto;
-                              const topAuto = [...poolToUse]
+                              const topAuto = [...nonAuto]
                                 .map((m: any) => ({
                                   ...m,
                                   overallScore: m.overallScore ?? computeModelBenchmarks(m).overallScore,
@@ -1514,9 +1780,7 @@ const ChatbotMode: React.FC = () => {
 
                     {showModelSelector && (() => {
                       const nonAuto = availableModels.filter((m: any) => m && m.id && m.id !== 'auto');
-                      const surfaceModels = nonAuto.filter((m: any) => getModelSurface(m) === 'chat');
-                      const baseModels = surfaceModels.length > 0 ? surfaceModels : nonAuto;
-                      const rankedModels = baseModels
+                      const rankedModels = nonAuto
                         .map((m: any) => ({
                           ...m,
                           overallScore: m.overallScore ?? computeModelBenchmarks(m).overallScore,
@@ -1687,18 +1951,7 @@ const ChatbotMode: React.FC = () => {
                 {/* Live Voice Chat Button (Right next to Voice Input Button) */}
                 <button
                   type="button"
-                  onClick={() => {
-                    if (voiceChatActive) {
-                      window.dispatchEvent(new CustomEvent('exco:voice-chat-restore'));
-                      return;
-                    }
-                    if (isRecording) {
-                      cleanupAudioCapture();
-                      setIsRecording(false);
-                    }
-                    setVoiceError(null);
-                    setVoiceChatActive(true);
-                  }}
+                  onClick={handleStartLiveVoiceChat}
                   className={cn(
                     'w-8 h-8 flex items-center justify-center rounded-full transition-colors',
                     voiceChatActive
