@@ -264,6 +264,75 @@ export function scoreModelForWorkflowCategory(
   }
 }
 
+/**
+ * Computes a numeric recency/generation rank (higher = newer generation model)
+ * so newer models take priority over older generations even if an older model
+ * has a slightly higher raw benchmark score.
+ */
+export function getModelRecencyRank(model: { id?: string; name?: string }): number {
+  const combined = `${model.id || ''} ${model.name || ''}`.toLowerCase();
+  let rank = 50; // baseline for unknown/current models
+
+  // Explicit model family generation checks (newest -> oldest)
+  if (/gemini[-_ ]?3([._-]?5)?/.test(combined)) rank = 96;
+  else if (/gemini[-_ ]?2\.5/.test(combined)) rank = 90;
+  else if (/gemini[-_ ]?2([._-]?0)?/.test(combined)) rank = 80;
+  else if (/gemini[-_ ]?1\.5/.test(combined)) rank = 60;
+  else if (/gemini[-_ ]?1([._-]?0)?/.test(combined)) rank = 40;
+  else if (/claude[-_ ]?(sonnet|opus|haiku)?[-_ ]?4[._-]5|claude[-_ ]?4\.5/.test(combined)) rank = 97;
+  else if (/claude[-_ ]?(sonnet|opus|haiku)?[-_ ]?4(\b|[-_])|claude[-_ ]?4\b/.test(combined)) rank = 93;
+  else if (/claude[-_ ]?3[._-]7/.test(combined)) rank = 86;
+  else if (/claude[-_ ]?3[._-]5/.test(combined)) rank = 76;
+  else if (/claude[-_ ]?3(\b|[-_])/.test(combined)) rank = 55;
+  else if (/claude[-_ ]?2/.test(combined)) rank = 30;
+  else if (/\bgpt[-_ ]?5(\b|[._-])/.test(combined)) rank = 98;
+  else if (/\bo4\b|o4-/.test(combined)) rank = 95;
+  else if (/\bo3\b|o3-/.test(combined)) rank = 92;
+  else if (/gpt[-_ ]?4\.5/.test(combined)) rank = 89;
+  else if (/gpt[-_ ]?4\.1/.test(combined)) rank = 87;
+  else if (/gpt[-_ ]?4o/.test(combined)) rank = 78;
+  else if (/\bo1\b|o1-/.test(combined)) rank = 75;
+  else if (/gpt[-_ ]?4(\b|[-_])/.test(combined)) rank = 58;
+  else if (/gpt[-_ ]?3\.5/.test(combined)) rank = 25;
+  else if (/deepseek[-_ ]?(r2|v4)/.test(combined)) rank = 94;
+  else if (/deepseek[-_ ]?(r1|v3)/.test(combined)) rank = 85;
+  else if (/deepseek[-_ ]?v2/.test(combined)) rank = 62;
+  else if (/llama[-_ ]?4/.test(combined)) rank = 93;
+  else if (/llama[-_ ]?3\.3/.test(combined)) rank = 82;
+  else if (/llama[-_ ]?3\.2/.test(combined)) rank = 74;
+  else if (/llama[-_ ]?3\.1/.test(combined)) rank = 68;
+  else if (/llama[-_ ]?3(\b|[-_])/.test(combined)) rank = 56;
+  else if (/llama[-_ ]?2/.test(combined)) rank = 28;
+  else if (/qwen[-_ ]?3/.test(combined)) rank = 91;
+  else if (/qwen[-_ ]?2\.5/.test(combined)) rank = 79;
+  else if (/qwen[-_ ]?2(\b|[-_])/.test(combined)) rank = 58;
+  else if (/grok[-_ ]?3/.test(combined)) rank = 91;
+  else if (/grok[-_ ]?2/.test(combined)) rank = 72;
+
+  // Date-stamp nudge (e.g. 2026..., 2025..., 2024..., 2023...)
+  if (/\b2026\d{0,4}\b/.test(combined)) rank = Math.max(rank, 96) + 2;
+  else if (/\b2025\d{0,4}\b/.test(combined)) rank = Math.max(rank, 86) + 1;
+  else if (/\b2024\d{0,4}\b/.test(combined) && rank === 50) rank = 68;
+  else if (/\b2023\d{0,4}\b/.test(combined)) rank = Math.min(rank, 45);
+
+  return rank;
+}
+
+/**
+ * Comparator that prioritizes newer-generation models first, then higher score.
+ */
+export function compareModelsByRecencyAndScore<T extends { id?: string; name?: string; overallScore?: number }>(
+  a: T,
+  b: T,
+  scoreExtractor?: (m: T) => number
+): number {
+  const recencyDiff = getModelRecencyRank(b) - getModelRecencyRank(a);
+  if (recencyDiff !== 0) return recencyDiff;
+  const aScore = scoreExtractor ? scoreExtractor(a) : (a.overallScore ?? 0);
+  const bScore = scoreExtractor ? scoreExtractor(b) : (b.overallScore ?? 0);
+  return bScore - aScore;
+}
+
 export function evaluateSystemModel(
   model: AIModel,
   keyId: string,

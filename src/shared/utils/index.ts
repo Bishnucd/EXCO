@@ -567,6 +567,8 @@ import {
   type ModelBenchmarkEvalInput,
   CHECKLIST_COLUMNS,
   evaluateSystemModel,
+  getModelRecencyRank,
+  compareModelsByRecencyAndScore,
 } from './modelBenchmarks';
 
 export {
@@ -575,6 +577,8 @@ export {
   scoreModelForWorkflowCategory,
   CHECKLIST_COLUMNS,
   evaluateSystemModel,
+  getModelRecencyRank,
+  compareModelsByRecencyAndScore,
   type ModelCategory,
   type WorkflowSelection,
   type ModelChecklistScores,

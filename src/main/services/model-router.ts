@@ -10,6 +10,7 @@
 
 import {
   computeModelBenchmarks,
+  getModelRecencyRank,
   inferModelTier,
   inferProviderFromApiKey,
   resolveApiKeyProfile,
@@ -397,6 +398,8 @@ export function orderCandidatesByCategoryAndSameModelFailover(
     const bRep = bList[0];
     const tierDiff = getModelQualityTier(aRep.modelId, aRep.modelName) - getModelQualityTier(bRep.modelId, bRep.modelName);
     if (tierDiff !== 0) return tierDiff;
+    const recencyDiff = getModelRecencyRank({ id: bRep.modelId, name: bRep.modelName }) - getModelRecencyRank({ id: aRep.modelId, name: aRep.modelName });
+    if (recencyDiff !== 0) return recencyDiff;
     const catScoreDiff = getCandidateCategoryScore(bRep, category) - getCandidateCategoryScore(aRep, category);
     if (catScoreDiff !== 0) return catScoreDiff;
     const overallDiff = bRep.overallScore - aRep.overallScore;

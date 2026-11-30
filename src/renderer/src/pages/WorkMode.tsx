@@ -44,6 +44,7 @@ import {
   getProviderDisplayName,
   classifyModelCategory,
   computeModelBenchmarks,
+  compareModelsByRecencyAndScore,
   scoreModelForWorkflowCategory,
   type ModelCategory,
 } from '@shared/utils';
@@ -1731,16 +1732,21 @@ const WorkMode: React.FC = () => {
                       </button>
 
                       {showModelSelector && (() => {
-                        const activeCategoryMeta =
-                          WORKFLOW_CATEGORIES.find(w => w.id === modelCategoryTab) || WORKFLOW_CATEGORIES[0];
-                        const categoryModels = getCategoryRankedModels(modelCategoryTab).filter(
-                          (m: any) =>
-                            !modelSearchQuery ||
-                            `${m.id} ${m.name} ${m.keyName || ''} ${m.providerDisplayName || ''}`
-                              .toLowerCase()
-                              .includes(modelSearchQuery.toLowerCase())
-                        );
-                        const topInTab = categoryModels[0];
+                        const rankedModels = availableModels
+                          .filter((m: any) => m && m.id && m.id !== 'auto')
+                          .map((m: any) => ({
+                            ...m,
+                            overallScore: m.overallScore ?? computeModelBenchmarks(m).overallScore,
+                          }))
+                          .sort((a: any, b: any) => compareModelsByRecencyAndScore(a, b))
+                          .filter(
+                            (m: any) =>
+                              !modelSearchQuery ||
+                              `${m.id} ${m.name} ${m.keyName || ''} ${m.providerDisplayName || ''}`
+                                .toLowerCase()
+                                .includes(modelSearchQuery.toLowerCase())
+                          );
+                        const topModel = rankedModels[0];
                         return (
                         <div
                           className="absolute right-0 bottom-full mb-2 w-[26rem] max-w-[92vw] bg-[rgb(var(--color-surface))] border border-[rgb(var(--color-border))] rounded-xl shadow-2xl py-2 z-50 animate-scale-in overflow-hidden"
@@ -1748,16 +1754,9 @@ const WorkMode: React.FC = () => {
                           onClick={e => e.stopPropagation()}
                         >
                           <div className="px-3 pb-2 border-b border-[rgb(var(--color-border))] flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-[11px] font-semibold uppercase tracking-wider text-[rgb(var(--color-foreground-muted))]">
-                                Agent Models ({categoryModels.length})
-                              </span>
-                              <InfoTip
-                                align="left"
-                                title={activeCategoryMeta.label}
-                                text={activeCategoryMeta.detail}
-                              />
-                            </div>
+                            <span className="text-[11px] font-semibold uppercase tracking-wider text-[rgb(var(--color-foreground-muted))]">
+                              Agent Models ({rankedModels.length})
+                            </span>
                             <button
                               type="button"
                               onClick={() => loadModelsAndUsage()}
@@ -1768,59 +1767,30 @@ const WorkMode: React.FC = () => {
                             </button>
                           </div>
 
-                          <div className="px-3 py-2 border-b border-[rgb(var(--color-border))] space-y-1.5">
+                          <div className="px-3 py-2 border-b border-[rgb(var(--color-border))]">
                             <input
                               type="text"
                               value={modelSearchQuery}
                               onChange={e => setModelSearchQuery(e.target.value)}
-                              placeholder="Filter models in category..."
+                              placeholder="Search models..."
                               className="w-full px-2.5 py-1 text-xs rounded-md bg-[rgb(var(--color-background))]"
                             />
-                            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)_minmax(0,1.45fr)] gap-1.5">
-                              {WORKFLOW_CATEGORIES.map(wf => {
-                                const wfCount = availableModels.filter((m: any) => m.id !== 'auto' && (m.category || classifyModelCategory(m)) === wf.id).length;
-                                return (
-                                  <button
-                                    key={wf.id}
-                                    type="button"
-                                    onClick={() => {
-                                      setModelCategoryTab(wf.id);
-                                      setWorkflowMode(wf.id);
-                                      sessionStorage.setItem('exco:work:workflow-mode', wf.id);
-                                    }}
-                                    className={cn(
-                                      'min-w-0 w-full overflow-hidden inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-md text-[11px] font-medium transition-colors border whitespace-nowrap',
-                                      modelCategoryTab === wf.id
-                                        ? 'bg-[rgb(var(--color-primary))] dark:bg-[rgb(var(--color-primary))]/65 border-slate-900/15 dark:border-white/20 text-[rgb(var(--color-primary-foreground))]'
-                                        : 'border-transparent text-[rgb(var(--color-foreground-muted))] hover:bg-[rgb(var(--color-surface-hover))]'
-                                    )}
-                                  >
-                                    <span className="truncate">{wf.label}</span>
-                                    <span className="flex-shrink-0 text-[10px] opacity-80">({wfCount})</span>
-                                  </button>
-                                );
-                              })}
-                            </div>
                           </div>
 
-                          <div className="max-h-60 overflow-y-auto p-1 space-y-0.5">
+                          <div className="max-h-64 overflow-y-auto p-1 space-y-0.5">
                             <div
                               role="button"
                               tabIndex={0}
                               onClick={() => {
                                 setSelectedModel('category-best');
-                                setWorkflowMode(modelCategoryTab);
                                 localStorage.setItem('exco:work:preferred-model', 'category-best');
-                                sessionStorage.setItem('exco:work:workflow-mode', modelCategoryTab);
                                 setShowModelSelector(false);
                               }}
                               onKeyDown={e => {
                                 if (e.key === 'Enter' || e.key === ' ') {
                                   e.preventDefault();
                                   setSelectedModel('category-best');
-                                  setWorkflowMode(modelCategoryTab);
                                   localStorage.setItem('exco:work:preferred-model', 'category-best');
-                                  sessionStorage.setItem('exco:work:workflow-mode', modelCategoryTab);
                                   setShowModelSelector(false);
                                 }
                               }}
@@ -1832,21 +1802,17 @@ const WorkMode: React.FC = () => {
                               )}
                             >
                               <div className="flex items-center gap-1.5 min-w-0">
+                                <Cpu className="w-3 h-3 flex-shrink-0 text-sky-400" />
                                 <span className="truncate text-left">
-                                  Best in {activeCategoryMeta.label}{topInTab ? ` · ${topInTab.name || topInTab.id}` : ''}
+                                  Auto{topModel ? ` · ${topModel.name || topModel.id}` : ''}
                                 </span>
-                                <InfoTip
-                                  align="left"
-                                  title={`Best in ${activeCategoryMeta.label}`}
-                                  text="Uses the highest-scoring Overview model in this category and switches across API keys automatically if quota runs out."
-                                />
                               </div>
                               <span className="text-[10px] font-mono flex-shrink-0">
-                                {topInTab ? `${topInTab.catScore}/100` : usageSummary && usageSummary.tokenCap ? `${formatCompactTokens(usageSummary.tokensUsed)}/${formatCompactTokens(usageSummary.tokenCap)}` : 'Top'}
+                                {topModel ? `${topModel.overallScore}/100` : usageSummary && usageSummary.tokenCap ? `${formatCompactTokens(usageSummary.tokensUsed)}/${formatCompactTokens(usageSummary.tokenCap)}` : 'Auto'}
                               </span>
                             </div>
 
-                            {categoryModels.map((m: any) => {
+                            {rankedModels.map((m: any) => {
                                 const sourceTag = m.keyName || m.providerDisplayName || getProviderDisplayName(m.providerId);
                                 const isFree = m.tier === 'free' || m.id.includes(':free');
                                 return (
@@ -1859,9 +1825,7 @@ const WorkMode: React.FC = () => {
                                         setSelectedKeyId(m.keyId);
                                         localStorage.setItem('exco:work:preferred-key-id', m.keyId);
                                       }
-                                      setWorkflowMode(modelCategoryTab);
                                       localStorage.setItem('exco:work:preferred-model', m.id);
-                                      sessionStorage.setItem('exco:work:workflow-mode', modelCategoryTab);
                                       setShowModelSelector(false);
                                     }}
                                     className={cn(
@@ -1870,12 +1834,12 @@ const WorkMode: React.FC = () => {
                                         ? 'bg-[rgb(var(--color-primary))] dark:bg-[rgb(var(--color-primary))]/65 text-[rgb(var(--color-primary-foreground))] font-semibold'
                                         : 'hover:bg-[rgb(var(--color-surface-hover))]'
                                     )}
-                                    title={`${m.id} · ${sourceTag} · Overview ${m.catScore}/100`}
+                                    title={`${m.id} · ${sourceTag} · Score ${m.overallScore}/100`}
                                   >
                                     <span className="truncate flex items-center gap-1.5 min-w-0">
                                       <span className="truncate">{m.name || m.id}</span>
                                       <span className="px-1 py-0.2 rounded bg-sky-500/10 text-[9px] font-mono text-sky-400 flex-shrink-0">
-                                        {m.catScore}
+                                        {m.overallScore}
                                       </span>
                                       {sourceTag && (
                                         <span className="px-1.5 py-0.2 rounded bg-[rgb(var(--color-surface-hover))] text-[9px] text-[rgb(var(--color-foreground-muted))] flex-shrink-0">

@@ -38,7 +38,7 @@ import {
   Terminal,
   FileJson,
 } from 'lucide-react';
-import { cn, getProviderDisplayName, resolveApiKeyProfile } from '@shared/utils';
+import { cn, getProviderDisplayName, resolveApiKeyProfile, compareModelsByRecencyAndScore } from '@shared/utils';
 import { useThemeStore, resolveActiveWallpaper } from '../stores/themeStore';
 import {
   loadPersistedSkillsState,
@@ -1160,7 +1160,7 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
     const pickTop = (list: EvaluatedSystemModel[], metric: keyof EvaluatedSystemModel['scores'] | 'overall') => {
       if (list.length === 0) return null;
       return [...list].sort((a, b) =>
-        metric === 'overall' ? b.overallScore - a.overallScore : b.scores[metric] - a.scores[metric]
+        compareModelsByRecencyAndScore(a, b, m => (metric === 'overall' ? m.overallScore : m.scores[metric]))
       )[0];
     };
 
@@ -1182,11 +1182,13 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
       'Chat & General',
     ];
 
-    const filteredOverviewModels = overviewModels.filter(m => {
-      if (inventoryTierFilter !== 'all' && m.category !== inventoryTierFilter) return false;
-      if (inventoryUseFilter !== 'all' && m.useCase !== inventoryUseFilter) return false;
-      return true;
-    });
+    const filteredOverviewModels = overviewModels
+      .filter(m => {
+        if (inventoryTierFilter !== 'all' && m.category !== inventoryTierFilter) return false;
+        if (inventoryUseFilter !== 'all' && m.useCase !== inventoryUseFilter) return false;
+        return true;
+      })
+      .sort((a, b) => compareModelsByRecencyAndScore(a, b));
 
     const formatTok = (n: number): string => {
       if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n % 1_000_000 === 0 ? 0 : 1)}M`;
