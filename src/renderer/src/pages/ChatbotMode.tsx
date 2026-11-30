@@ -1164,14 +1164,18 @@ const ChatbotMode: React.FC = () => {
                     >
                       {copiedMessageId === message.id ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
                     </button>
-                    {message.status === 'complete' && (
+                    {(message.status === 'complete' || message.status === 'error') && (
                       <button
                         type="button"
                         onClick={() => handleRegenerate(message.id)}
-                        className="p-1.5 rounded-md hover:bg-[rgb(var(--color-surface-hover))] hover:text-[rgb(var(--color-foreground))] transition-colors flex items-center gap-1 text-xs"
-                        title="Regenerate"
+                        className={cn(
+                          'p-1.5 rounded-md hover:bg-[rgb(var(--color-surface-hover))] hover:text-[rgb(var(--color-foreground))] transition-colors flex items-center gap-1 text-xs',
+                          message.status === 'error' && 'text-[rgb(var(--color-error))] hover:bg-[rgb(var(--color-error))]/10'
+                        )}
+                        title={message.status === 'error' ? 'Retry (switch model if needed)' : 'Regenerate'}
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
+                        {message.status === 'error' && <span className="text-[11px] font-medium">Retry</span>}
                       </button>
                     )}
                     {(message.modelId || message.tokens) && (

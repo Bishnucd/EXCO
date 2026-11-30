@@ -487,6 +487,15 @@ async function initializeApp(): Promise<void> {
   void runBackgroundStartupKeyValidation((summary) => {
     console.log(`[StartupKeyValidation] Checked ${summary.checked} key(s): ${summary.valid} valid, ${summary.failed} failed`);
   });
+
+  // Refresh the model list for every configured provider every 6 hours so that
+  // newly unlocked / newly available models appear automatically without a restart.
+  const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
+  setInterval(() => {
+    void runBackgroundStartupKeyValidation((summary) => {
+      console.log(`[PeriodicModelRefresh] Checked ${summary.checked} key(s): ${summary.valid} valid, ${summary.failed} failed`);
+    });
+  }, SIX_HOURS_MS);
 }
 
 function setupAppEvents(): void {

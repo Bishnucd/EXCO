@@ -73,6 +73,52 @@ interface OpenAIStreamChunk {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Exponential back-off retry helper
+// Retries transient errors (network drops, 429, 5xx) up to `maxAttempts`
+// times with full-jitter back-off.  Auth errors (401/403) are NOT retried.
+// ---------------------------------------------------------------------------
+const RETRY_STATUS_CODES = new Set([429, 500, 502, 503, 504]);
+
+function isRetryableError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
+  if (
+    msg.includes('401') || msg.includes('403') ||
+    msg.includes('unauthorized') || msg.includes('invalid api key') ||
+    msg.includes('invalid_api_key') || msg.includes('forbidden')
+  ) {
+    return false;
+  }
+  return (
+    msg.includes('econnreset') || msg.includes('etimedout') ||
+    msg.includes('fetch failed') || msg.includes('network') ||
+    msg.includes('429') || msg.includes('rate limit') ||
+    msg.includes('502') || msg.includes('503') || msg.includes('504') ||
+    msg.includes('overloaded') || msg.includes('too many requests')
+  );
+}
+
+async function withRetry<T>(
+  fn: () => Promise<T>,
+  signal?: AbortSignal,
+  maxAttempts = 3,
+  baseDelayMs = 600,
+): Promise<T> {
+  let attempt = 0;
+  while (true) {
+    try {
+      return await fn();
+    } catch (err) {
+      attempt++;
+      if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) throw err;
+      if (attempt >= maxAttempts || !isRetryableError(err)) throw err;
+      const cap = Math.min(baseDelayMs * Math.pow(2, attempt - 1), 20_000);
+      const delay = Math.random() * cap; // full jitter
+      await new Promise(res => setTimeout(res, delay));
+    }
+  }
+}
+
 export class OpenAIProvider extends BaseAIProvider {
   private baseUrl: string;
 
@@ -472,40 +518,48 @@ export class OpenAIProvider extends BaseAIProvider {
       ? [primaryEndpoint, 'http://localhost:3001/v1/chat/completions']
       : [primaryEndpoint];
 
-    let response: Response | null = null;
-    let lastEndpoint = primaryEndpoint;
-    for (const endpoint of candidateEndpoints) {
-      if (options.signal?.aborted) {
-        throw new Error('Request aborted');
-      }
-      lastEndpoint = endpoint;
-      try {
-        response = await fetch(endpoint, {
-          method: 'POST',
-          headers: this.getHeaders(),
-          body: JSON.stringify(request),
-          signal: options.signal,
-        });
-        break;
-      } catch (err: any) {
-        if (options.signal?.aborted || err?.name === 'AbortError') {
-          throw err;
+    return withRetry(async () => {
+      let response: Response | null = null;
+      let lastEndpoint = primaryEndpoint;
+      for (const endpoint of candidateEndpoints) {
+        if (options.signal?.aborted) {
+          throw new Error('Request aborted');
         }
-        response = null;
+        lastEndpoint = endpoint;
+        try {
+          response = await fetch(endpoint, {
+            method: 'POST',
+            headers: this.getHeaders(),
+            body: JSON.stringify(request),
+            signal: options.signal,
+          });
+          break;
+        } catch (err: any) {
+          if (options.signal?.aborted || err?.name === 'AbortError') {
+            throw err;
+          }
+          response = null;
+        }
       }
-    }
 
-    if (!response) {
-      throw new Error(`Could not connect to ${this.getName()} (${lastEndpoint}). Make sure the server is running or update its Base URL in Settings > AI Providers.`);
-    }
+      if (!response) {
+        throw new Error(`Could not connect to ${this.getName()} (${lastEndpoint}). Make sure the server is running or update its Base URL in Settings > AI Providers.`);
+      }
 
-    if (!response.ok) {
-      const error: any = await response.json().catch(() => ({}));
-      throw new Error(`${this.getName()} API error: ${error?.error?.message || response.statusText || `HTTP ${response.status}`}`);
-    }
+      if (!response.ok) {
+        const error: any = await response.json().catch(() => ({}));
+        const statusCode = response.status;
+        const errMsg = error?.error?.message || response.statusText || `HTTP ${statusCode}`;
+        // Surface 429 / 5xx as retryable
+        if (RETRY_STATUS_CODES.has(statusCode)) {
+          throw new Error(`${this.getName()} API error: ${errMsg}`);
+        }
+        throw new Error(`${this.getName()} API error: ${errMsg}`);
+      }
 
-    const data: OpenAIResponse = (await response.json()) as any;
-    return this.parseResponse(data);
+      const data: OpenAIResponse = (await response.json()) as any;
+      return this.parseResponse(data);
+    }, options.signal);
   }
 
   async streamComplete(options: CompletionOptions, callbacks: StreamCallbacks): Promise<void> {
@@ -514,12 +568,12 @@ export class OpenAIProvider extends BaseAIProvider {
     const endpoint = this.buildEndpoint('/v1/chat/completions');
     let response: Response;
     try {
-      response = await fetch(endpoint, {
+      response = await withRetry(() => fetch(endpoint, {
         method: 'POST',
         headers: this.getHeaders(),
         body: JSON.stringify(request),
         signal: options.signal,
-      });
+      }), options.signal);
     } catch (err: any) {
       if (err?.name === 'AbortError' || options.signal?.aborted) {
         callbacks.onError?.(err instanceof Error ? err : new Error('Aborted'));
