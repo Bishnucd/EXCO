@@ -120,7 +120,7 @@ const ChatbotMode: React.FC = () => {
   });
   const [showAccessMenu, setShowAccessMenu] = useState(false);
   const accessMenuRef = useRef<HTMLDivElement>(null);
-  useDismissOutside(accessMenuRef, showAccessMenu, () => setShowAccessMenu(false));
+  useDismissOutside(showAccessMenu, accessMenuRef, () => setShowAccessMenu(false));
   const { loadFileTree } = useWorkspaceStore();
   const [availableModels, setAvailableModels] = useState<any[]>([]);
   const [loadingModels, setLoadingModels] = useState(false);
@@ -314,7 +314,7 @@ const ChatbotMode: React.FC = () => {
       const folders = getChatFolders(conversationId);
       setChatFolders(folders);
       folders.forEach(f => {
-        void loadFileTree(f.path);
+        void window.exco.workspace.open(f.path).catch(() => {}).then(() => loadFileTree(f.path));
       });
     };
     syncFolders();
@@ -330,7 +330,7 @@ const ChatbotMode: React.FC = () => {
 
   const handleSelectFolder = async () => {
     try {
-      const folder = await window.exco.workspace.selectFolder();
+      const folder = await window.exco.workspace.select();
       if (!folder) return;
       let targetConvId = conversationId;
       if (!targetConvId) {
@@ -350,7 +350,11 @@ const ChatbotMode: React.FC = () => {
       setChatFolders(nextFolders);
       await loadFileTree(folder.path);
       window.dispatchEvent(new CustomEvent('exco:conversations-updated'));
-      window.dispatchEvent(new CustomEvent('exco:expand-chat-folder', { detail: { conversationId: targetConvId } }));
+      window.dispatchEvent(
+        new CustomEvent('exco:expand-chat-folder', {
+          detail: { conversationId: targetConvId, folderPath: folder.path },
+        })
+      );
     } catch (err) {
       console.error('Failed to select folder:', err);
     }
@@ -999,38 +1003,51 @@ const ChatbotMode: React.FC = () => {
     const msgIndex = messages.findIndex(m => m.id === messageId);
     if (msgIndex === -1) return;
 
-    const userMsg = messages[msgIndex - 1];
-    if (!userMsg || userMsg.role !== 'user') return;
+    let userMsg: any = null;
+    for (let i = msgIndex - 1; i >= 0; i--) {
+      if (messages[i].role === 'user') {
+        userMsg = messages[i];
+        break;
+      }
+    }
+    if (!userMsg) return;
 
-    setMessages(prev => prev.map((msg, i) =>
-      i > msgIndex ? { ...msg, content: '', status: 'streaming' as const } : msg
+    setMessages(prev => prev.map(msg =>
+      msg.id === messageId ? { ...msg, content: '', status: 'streaming' as const, error: undefined } : msg
     ));
 
     try {
       const stream = await window.exco.chat.streamMessage({
         conversationId: conversationId!,
         content: typeof userMsg.content === 'string' ? userMsg.content : '',
-        modelId: 'default',
+        modelId: selectedModel === 'category-best' ? 'auto' : selectedModel,
       });
 
       let fullContent = '';
-      const assistantMsgId = messages[msgIndex + 1]?.id;
 
       for await (const chunk of stream) {
         if (chunk.type === 'content' && chunk.content) {
           fullContent += chunk.content;
           setMessages(prev => prev.map(msg =>
-            msg.id === assistantMsgId ? { ...msg, content: fullContent } : msg
+            msg.id === messageId ? { ...msg, content: fullContent } : msg
           ));
+        } else if (chunk.type === 'error') {
+          setMessages(prev => prev.map(msg =>
+            msg.id === messageId ? { ...msg, status: 'error' as const, error: (chunk as any).error || 'Failed to regenerate response' } : msg
+          ));
+          break;
         } else if (chunk.type === 'done') {
           setMessages(prev => prev.map(msg =>
-            msg.id === assistantMsgId ? { ...msg, status: 'complete', content: fullContent } : msg
+            msg.id === messageId ? { ...msg, status: 'complete' as const, content: fullContent } : msg
           ));
           break;
         }
       }
     } catch (error) {
       console.error('Regenerate error:', error);
+      setMessages(prev => prev.map(msg =>
+        msg.id === messageId ? { ...msg, status: 'error' as const, error: error instanceof Error ? error.message : 'Failed to regenerate' } : msg
+      ));
     }
   };
 
@@ -1319,7 +1336,7 @@ const ChatbotMode: React.FC = () => {
                     >
                       {copiedMessageId === message.id ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
                     </button>
-                    {(message.status === 'complete' || message.status === 'error') && (
+                    {message.status !== 'streaming' && (
                       <button
                         type="button"
                         onClick={() => handleRegenerate(message.id)}
@@ -1327,10 +1344,10 @@ const ChatbotMode: React.FC = () => {
                           'p-1.5 rounded-md hover:bg-[rgb(var(--color-surface-hover))] hover:text-[rgb(var(--color-foreground))] transition-colors flex items-center gap-1 text-xs',
                           message.status === 'error' && 'text-[rgb(var(--color-error))] hover:bg-[rgb(var(--color-error))]/10'
                         )}
-                        title={message.status === 'error' ? 'Retry (switch model if needed)' : 'Regenerate'}
+                        title={message.status === 'error' ? 'Retry (switch model if needed)' : 'Reload / Regenerate response'}
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
-                        {message.status === 'error' && <span className="text-[11px] font-medium">Retry</span>}
+                        <span className="text-[11px] font-medium">{message.status === 'error' ? 'Retry' : 'Reload'}</span>
                       </button>
                     )}
                     {(message.modelId || message.tokens) && (
@@ -1486,7 +1503,7 @@ const ChatbotMode: React.FC = () => {
                 navigate(`/chat/${res.conversationId}`, { replace: true });
               }
               if (targetVoiceConvId && !isChatTitleCustom(targetVoiceConvId)) {
-                const firstUtterance = payload?.turns?.find((t: any) => t?.text)?.text || '';
+                const firstUtterance = (payload as any)?.turns?.find((t: any) => t?.text)?.text || '';
                 const existingConv = conversations.find(c => c.id === targetVoiceConvId);
                 const curTitle = (existingConv?.title || res?.conversation?.title || '').trim();
                 if (firstUtterance && (!curTitle || curTitle === 'New Chat' || curTitle === 'New Conversation' || curTitle === 'Voice Chat')) {

@@ -669,14 +669,14 @@ export const useWorkspaceStore = create<WorkspaceState>()(
           }
         }
 
-        if (folderList.length === 0) {
+        const targets = dirPath
+          ? [dirPath]
+          : folderList;
+
+        if (targets.length === 0) {
           set({ fileTree: [], fileTrees: {}, error: null });
           return;
         }
-
-        const targets = dirPath
-          ? folderList.filter(p => normPath(p) === normPath(dirPath))
-          : folderList;
 
         const nextTrees: Record<string, FileSystemNode[]> = { ...get().fileTrees };
         const missingPaths = new Set<string>();

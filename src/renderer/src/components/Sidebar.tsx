@@ -174,13 +174,18 @@ export function Sidebar({
     const handleWorkUpdate = () => loadWorkConversations();
     const handleChatFoldersUpdate = () => setChatFoldersTick(t => t + 1);
     const handleExpandChatFolder = (ev: Event) => {
-      const convId = (ev as CustomEvent<{ conversationId?: string }>).detail?.conversationId;
+      const detail = (ev as CustomEvent<{ conversationId?: string; folderPath?: string }>).detail;
+      const convId = detail?.conversationId;
+      const folderPath = detail?.folderPath;
       if (convId) {
         setExpandedChatFolders(prev => {
           const next = new Set(prev);
           next.add(convId);
           return next;
         });
+        if (folderPath && !useWorkspaceStore.getState().expandedPaths.has(folderPath)) {
+          togglePath(folderPath);
+        }
         setChatFoldersTick(t => t + 1);
       }
     };

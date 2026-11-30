@@ -596,6 +596,7 @@ export async function collectAllModelCandidates(
 
     const resolvedPairs = await Promise.all(
       allKeys.map(async kEntry => {
+        if (kEntry.isValid === false) return null;
         const secret = await resolveKeySecret(kEntry).catch(() => null);
         return secret ? { entry: kEntry, secret } : null;
       })
@@ -642,7 +643,7 @@ export async function collectAllModelCandidates(
           }
         }
 
-        if (rawModels.length === 0) {
+        if (rawModels.length === 0 && resolvedProviderId === 'anthropic') {
           rawModels = getFallbackModelsForProvider(resolvedProviderId, profile.baseUrl, profile.defaultModel);
         }
 
