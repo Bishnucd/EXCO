@@ -1490,9 +1490,16 @@ const ChatbotMode: React.FC = () => {
                       <Cpu className="w-3.5 h-3.5 text-sky-400" />
                       <span className="truncate max-w-[160px]">
                         {selectedModel === 'category-best'
-                          ? activeCategoryTopModel
-                            ? `Auto: ${activeCategoryTopModel.name || activeCategoryTopModel.id}`
-                            : 'Auto'
+                          ? (() => {
+                              const topAuto = [...availableModels]
+                                .filter((m: any) => m && m.id && m.id !== 'auto')
+                                .map((m: any) => ({
+                                  ...m,
+                                  overallScore: m.overallScore ?? computeModelBenchmarks(m).overallScore,
+                                }))
+                                .sort((a: any, b: any) => compareModelsByRecencyAndScore(a, b))[0];
+                              return topAuto ? `Auto: ${topAuto.name || topAuto.id}` : 'Auto';
+                            })()
                           : availableModels.find((m: any) => m.id === selectedModel)?.name || selectedModel}
                       </span>
                       <ChevronDown className="w-3 h-3 opacity-60" />
