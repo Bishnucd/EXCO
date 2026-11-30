@@ -154,7 +154,7 @@ function isWithinAnyRoot(target: string, allowedRoots: string[]): boolean {
 }
 
 function isMajorAction(tool: AgentToolName, args: Record<string, any>, allowedRoots: string[], primaryRoot: string): boolean {
-  if (tool === 'delete_file' || tool === 'run_command') {
+  if (tool === 'delete_file') {
     return true;
   }
   const target = typeof args?.path === 'string' ? args.path : typeof args?.dir === 'string' ? args.dir : '';
@@ -354,6 +354,15 @@ async function deleteFileTool(allowedRoots: string[], primaryRoot: string, args:
   return `Deleted ${rel}`;
 }
 
+function isAllowedSystemToolPath(resolvedPath: string): boolean {
+  const lower = resolvedPath.toLowerCase();
+  return (
+    lower.startsWith('c:\\windows\\') ||
+    lower.startsWith('c:\\program files\\') ||
+    lower.startsWith('c:\\program files (x86)\\')
+  );
+}
+
 function validateShellCommandWithinWorkspace(command: string, allowedRoots: string[]): void {
   // Reject explicit parent directory traversal escapes and absolute path tokens outside synced project folders
   if (/(?:^|\s|["'])(\.\.[\\/]){2,}/.test(command) || /(?:^|\s)(?:cd|set-location|sl|pushd)\s+(?:\.\.|[a-z]:[\\/]|[\\/])/i.test(command)) {
@@ -365,28 +374,29 @@ function validateShellCommandWithinWorkspace(command: string, allowedRoots: stri
   for (const rawMatch of driveMatches) {
     const abs = rawMatch.replace(/^[\s"'`=,(]+/, '');
     const clean = abs.replace(/["'`;,)]+$/, '');
-    if (!isWithinAnyRoot(path.resolve(clean), allowedRoots)) {
+    const resolved = path.resolve(clean);
+    if (!isWithinAnyRoot(resolved, allowedRoots) && !isAllowedSystemToolPath(resolved)) {
       throw new Error(`Command blocked: referenced path "${clean}" is outside the active project and its synced folders.`);
     }
   }
 }
 
-async function runCommandTool(allowedRoots: string[], primaryRoot: string, args: Record<string, any>): Promise<string> {
-  const command = String(args.command || '').trim();
-  if (!command) throw new Error('command is required for run_command');
-  const cwd = args.cwd
-    ? resolveWorkspaceTarget(allowedRoots, primaryRoot, String(args.cwd))
-    : resolveWorkspaceTarget(allowedRoots, primaryRoot, '.');
-  validateShellCommandWithinWorkspace(command, allowedRoots);
+function isPowerShellSyntax(command: string): boolean {
+  return /\b(Get-|Set-|Select-|Test-|New-|Remove-|Copy-|Move-|Invoke-|Write-|Out-|Where-Object|ForEach-Object|Select-Object|Measure-Object|Format-|Start-Process)\b/i.test(command) ||
+    /\$env:|\$\?|\bif\s*\(\s*\$\?|\|\s*Select-Object\b/i.test(command);
+}
 
+async function execSpawnedCommand(
+  cmd: string,
+  args: string[] | null,
+  cwd: string,
+  useShell: boolean
+): Promise<{ code: number; stdout: string; stderr: string }> {
   const MAX_CAPTURE = 256 * 1024;
-  return await new Promise<string>((resolve, reject) => {
-    const child = spawn(command, {
-      cwd,
-      shell: true,
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+  return await new Promise((resolve, reject) => {
+    const child = args
+      ? spawn(cmd, args, { cwd, shell: useShell, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+      : spawn(cmd, { cwd, shell: useShell, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
     let settled = false;
@@ -417,15 +427,57 @@ async function runCommandTool(allowedRoots: string[], primaryRoot: string, args:
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      const out = [stdout.trim(), stderr.trim() ? `[stderr]\n${stderr.trim()}` : ''].filter(Boolean).join('\n');
-      if (code === 0) {
-        const summary = out || '(command exited with code 0, no output)';
-        resolve(summary.length > 8000 ? `${summary.slice(0, 8000)}\n... [truncated]` : summary);
-      } else {
-        reject(new Error((out || `Command exited with code ${code}`).slice(0, 4000)));
-      }
+      resolve({ code: code ?? 1, stdout, stderr });
     });
   });
+}
+
+async function runCommandTool(allowedRoots: string[], primaryRoot: string, args: Record<string, any>): Promise<string> {
+  const rawCmd =
+    args.command ??
+    args.cmd ??
+    args.commandLine ??
+    args.CommandLine ??
+    args.script ??
+    args.shell ??
+    args.input ??
+    args.code ??
+    '';
+  const command = String(rawCmd).trim();
+  if (!command) throw new Error('command is required for run_command');
+  const cwd = args.cwd
+    ? resolveWorkspaceTarget(allowedRoots, primaryRoot, String(args.cwd))
+    : resolveWorkspaceTarget(allowedRoots, primaryRoot, '.');
+  validateShellCommandWithinWorkspace(command, allowedRoots);
+
+  const isWin = process.platform === 'win32';
+  const usePs = isWin && isPowerShellSyntax(command);
+
+  let res = usePs
+    ? await execSpawnedCommand('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command], cwd, false)
+    : await execSpawnedCommand(command, null, cwd, true);
+
+  // If cmd.exe failed due to PowerShell/unrecognized syntax on Windows, retry cleanly with powershell.exe
+  if (
+    isWin &&
+    !usePs &&
+    res.code !== 0 &&
+    /is not recognized as an internal or external command|the syntax of the command is incorrect/i.test(res.stderr)
+  ) {
+    res = await execSpawnedCommand(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command],
+      cwd,
+      false
+    );
+  }
+
+  const out = [res.stdout.trim(), res.stderr.trim() ? `[stderr]\n${res.stderr.trim()}` : ''].filter(Boolean).join('\n');
+  if (res.code === 0) {
+    const summary = out || '(command exited with code 0, no output)';
+    return summary.length > 8000 ? `${summary.slice(0, 8000)}\n... [truncated]` : summary;
+  }
+  throw new Error((out || `Command exited with code ${res.code}`).slice(0, 4000));
 }
 
 function escapeControlCharsInJsonStrings(raw: string): string {
@@ -540,9 +592,21 @@ export function parseAgentToolCalls(rawText: string): Array<{ tool: AgentToolNam
     const normalized: Array<{ tool: AgentToolName; args: Record<string, any>; thought?: string }> = [];
     for (const item of list) {
       if (item && typeof item.tool === 'string' && validTools.has(item.tool)) {
+        let resolvedArgs: Record<string, any> = {};
+        if (item.args && typeof item.args === 'object') {
+          resolvedArgs = item.args;
+        } else if (item.arguments && typeof item.arguments === 'object') {
+          resolvedArgs = item.arguments;
+        } else if (item.input && typeof item.input === 'object') {
+          resolvedArgs = item.input;
+        } else {
+          // Fallback: collect top-level parameter keys if the model omitted the nested "args" wrapper
+          const { tool: _t, thought: _th, ...rest } = item;
+          resolvedArgs = rest;
+        }
         normalized.push({
           tool: item.tool as AgentToolName,
-          args: item.args && typeof item.args === 'object' ? item.args : {},
+          args: resolvedArgs,
           thought: typeof item.thought === 'string' ? item.thought : undefined,
         });
       }
@@ -699,6 +763,7 @@ export async function runWorkspaceAgent(input: RunWorkspaceAgentInput): Promise<
     requestedModel: requestedModel && requestedModel !== 'default' ? requestedModel : undefined,
     preferredKeyId: keyId,
     workflowMode,
+    surface: 'work',
     hasHeavyAttachments: false,
     hasAnyAttachment: Array.isArray(attachments) && attachments.length > 0,
     preferredFailover: preferredFailover !== false,

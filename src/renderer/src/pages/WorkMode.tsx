@@ -45,6 +45,7 @@ import {
   classifyModelCategory,
   computeModelBenchmarks,
   compareModelsByRecencyAndScore,
+  getModelSurface,
   scoreModelForWorkflowCategory,
   type ModelCategory,
 } from '@shared/utils';
@@ -1646,8 +1647,10 @@ const WorkMode: React.FC = () => {
                         <span className="truncate max-w-[160px]">
                           {selectedModel === 'category-best'
                             ? (() => {
-                                const topAuto = [...availableModels]
-                                  .filter((m: any) => m && m.id && m.id !== 'auto')
+                                const nonAuto = availableModels.filter((m: any) => m && m.id && m.id !== 'auto');
+                                const surfaceModels = nonAuto.filter((m: any) => getModelSurface(m) === 'work');
+                                const poolToUse = surfaceModels.length > 0 ? surfaceModels : nonAuto;
+                                const topAuto = [...poolToUse]
                                   .map((m: any) => ({
                                     ...m,
                                     overallScore: m.overallScore ?? computeModelBenchmarks(m).overallScore,
@@ -1661,8 +1664,10 @@ const WorkMode: React.FC = () => {
                       </button>
 
                       {showModelSelector && (() => {
-                        const rankedModels = availableModels
-                          .filter((m: any) => m && m.id && m.id !== 'auto')
+                        const nonAuto = availableModels.filter((m: any) => m && m.id && m.id !== 'auto');
+                        const surfaceModels = nonAuto.filter((m: any) => getModelSurface(m) === 'work');
+                        const baseModels = surfaceModels.length > 0 ? surfaceModels : nonAuto;
+                        const rankedModels = baseModels
                           .map((m: any) => ({
                             ...m,
                             overallScore: m.overallScore ?? computeModelBenchmarks(m).overallScore,

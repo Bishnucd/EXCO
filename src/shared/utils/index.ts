@@ -569,6 +569,7 @@ import {
   evaluateSystemModel,
   getModelRecencyRank,
   compareModelsByRecencyAndScore,
+  getModelSurface,
 } from './modelBenchmarks';
 
 export {
@@ -579,6 +580,7 @@ export {
   evaluateSystemModel,
   getModelRecencyRank,
   compareModelsByRecencyAndScore,
+  getModelSurface,
   type ModelCategory,
   type WorkflowSelection,
   type ModelChecklistScores,

@@ -11,6 +11,7 @@
 import {
   computeModelBenchmarks,
   getModelRecencyRank,
+  getModelSurface,
   inferModelTier,
   inferProviderFromApiKey,
   resolveApiKeyProfile,
@@ -19,7 +20,8 @@ import {
   type WorkflowSelection,
 } from '@shared/utils';
 import type { ApiKeyEntry, AIProvider, Message } from '@shared/types';
-import { getProviders, updateProvider } from '@main/database';
+import { getProviders, updateProvider, getApiKeys, updateApiKeyValidation } from '@main/database';
+import { getApiKey as getStoredApiKey, decrypt } from '@main/services/credential-vault';
 import { providerManager } from '@main/services/ai-providers';
 
 export type RoutingTaskType = 'higher-research' | 'documentation' | 'coding' | 'fast-chat';
@@ -750,6 +752,7 @@ export async function routeTurnWithOverviewer(params: {
   requestedModel?: string;
   preferredKeyId?: string;
   workflowMode?: WorkflowSelection;
+  surface?: 'chat' | 'work';
   reasoningEffort?: string;
   hasHeavyAttachments?: boolean;
   hasAnyAttachment?: boolean;
@@ -759,14 +762,20 @@ export async function routeTurnWithOverviewer(params: {
 }): Promise<OverviewerDecision | null> {
   const startedAt = Date.now();
   const {
-    pool,
+    pool: rawPool,
     requestedModel,
     preferredKeyId,
     workflowMode = 'standard',
+    surface,
     preferredFailover = true,
   } = params;
 
-  if (pool.length === 0) return null;
+  if (rawPool.length === 0) return null;
+
+  const surfaceFiltered = surface
+    ? rawPool.filter(c => getModelSurface({ id: c.modelId, name: c.modelName }) === surface)
+    : rawPool;
+  const pool = surfaceFiltered.length > 0 ? surfaceFiltered : rawPool;
 
   const requestedCategory: ModelCategory =
     workflowMode === 'turbo' || workflowMode === 'standard' || workflowMode === 'deep-thought'
@@ -869,4 +878,73 @@ export async function routeTurnWithOverviewer(params: {
       ? `Quick prompt auto-routed to Turbo: "${winner.modelId}" (${winnerScore}/100, saved from ${requestedCategory})`
       : `Overview #1 in ${activeCategory}: "${winner.modelId}" (${winnerScore}/100)`,
   };
+}
+
+/**
+ * Validates all stored API keys and warms the model pool in the background on app startup.
+ */
+export async function runBackgroundStartupKeyValidation(
+  onComplete?: (summary: { checked: number; valid: number; failed: number }) => void
+): Promise<void> {
+  try {
+    const entries = getApiKeys();
+    if (!entries || entries.length === 0) return;
+
+    const resolveSecret = async (entry: ApiKeyEntry): Promise<string | null> => {
+      const k = await getStoredApiKey(entry.providerId, entry.keyName);
+      if (k) return k;
+      if (entry.encryptedKey && !entry.encryptedKey.startsWith('encrypted:')) {
+        try {
+          return await decrypt(entry.encryptedKey);
+        } catch {}
+      }
+      return null;
+    };
+
+    let valid = 0;
+    let failed = 0;
+
+    await Promise.allSettled(
+      entries.map(async (entry: ApiKeyEntry) => {
+        const secret = await resolveSecret(entry);
+        if (!secret) {
+          failed += 1;
+          updateApiKeyValidation(entry.id, false);
+          markKeyAuthFailed(entry.id, 'API key secret missing or unreadable');
+          return;
+        }
+        const profile = resolveApiKeyProfile(secret, entry.providerId, entry.keyName);
+        const instance = providerManager.getProviderForKeyProfile(profile.providerId, secret);
+        if (!instance) return;
+        instance.updateConfig({
+          apiKey: secret,
+          ...(profile.baseUrl ? { baseUrl: profile.baseUrl } : {}),
+        });
+        try {
+          await Promise.race([
+            instance.listModels(),
+            new Promise<never>((_, rej) => setTimeout(() => rej(new Error('Startup key check timed out')), 6000)),
+          ]);
+          valid += 1;
+          updateApiKeyValidation(entry.id, true);
+        } catch (err) {
+          if (isAuthError(err)) {
+            failed += 1;
+            const msg = err instanceof Error ? err.message : String(err);
+            updateApiKeyValidation(entry.id, false);
+            markKeyAuthFailed(entry.id, msg);
+          } else {
+            // Network/timeout errors shouldn't permanently invalidate a key at startup
+            valid += 1;
+          }
+        }
+      })
+    );
+
+    invalidateCandidatePoolCache();
+    await collectAllModelCandidates(entries, resolveSecret).catch(() => {});
+    onComplete?.({ checked: entries.length, valid, failed });
+  } catch (err) {
+    console.warn('[StartupKeyValidation] Background key check failed:', err);
+  }
 }

@@ -333,6 +333,29 @@ export function compareModelsByRecencyAndScore<T extends { id?: string; name?: s
   return bScore - aScore;
 }
 
+/**
+ * Strictly classifies whether a model belongs to 'work' (coding, agentic tools, deep reasoning)
+ * or 'chat' (conversational, fast drafting, multimodal chat).
+ */
+export function getModelSurface(model: ModelBenchmarkEvalInput): 'chat' | 'work' {
+  const combined = `${model.id || ''} ${model.name || ''}`.toLowerCase();
+  const isExplicitChat =
+    /\b(flash|lite|mini|nano|haiku|instant|3\.5|imagen|dall-e|gpt-image|veo|sora)\b/.test(combined) &&
+    !/\b(coder|codex|thinking|reasoner|r1|o3|o4)\b/.test(combined);
+  if (isExplicitChat) return 'chat';
+
+  if (
+    Boolean(model.supportsReasoning) ||
+    /\b(opus|sonnet|o1|o3|o4|r1|qwq|reasoner|thinking|coder|codex|devstral|codestral|deepseek|swe|agent)\b/.test(combined) ||
+    /gemini[-_ ]?[\d.]+[-_ ]?pro|[-_/]pro$/.test((model.id || '').toLowerCase().trim())
+  ) {
+    return 'work';
+  }
+
+  const { useCase } = computeModelBenchmarks(model);
+  return useCase === 'Coding & Agents' || useCase === 'Research & Reasoning' ? 'work' : 'chat';
+}
+
 export function evaluateSystemModel(
   model: AIModel,
   keyId: string,

@@ -18,6 +18,7 @@ import { autoUpdater } from 'electron-updater';
 import { initializeDatabase, closeDatabase, getDatabase, getProviders } from '@main/database';
 import { initializeVault, getVaultStatus } from '@main/services/credential-vault';
 import { providerManager } from '@main/services/ai-providers';
+import { runBackgroundStartupKeyValidation } from '@main/services/model-router';
 import { registerAllIpcHandlers } from '@main/ipc/handlers';
 import {
   WINDOW_DEFAULTS,
@@ -481,6 +482,11 @@ async function initializeApp(): Promise<void> {
 
   // Create main window
   global.mainWindow = createMainWindow();
+
+  // Validate stored API keys and warm model routing pool in the background on every launch
+  void runBackgroundStartupKeyValidation((summary) => {
+    console.log(`[StartupKeyValidation] Checked ${summary.checked} key(s): ${summary.valid} valid, ${summary.failed} failed`);
+  });
 }
 
 function setupAppEvents(): void {

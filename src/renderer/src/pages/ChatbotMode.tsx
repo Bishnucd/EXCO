@@ -37,6 +37,7 @@ import {
   classifyModelCategory,
   computeModelBenchmarks,
   compareModelsByRecencyAndScore,
+  getModelSurface,
   scoreModelForWorkflowCategory,
   getProviderDisplayName,
   WORKFLOW_CATEGORIES,
@@ -1491,8 +1492,10 @@ const ChatbotMode: React.FC = () => {
                       <span className="truncate max-w-[160px]">
                         {selectedModel === 'category-best'
                           ? (() => {
-                              const topAuto = [...availableModels]
-                                .filter((m: any) => m && m.id && m.id !== 'auto')
+                              const nonAuto = availableModels.filter((m: any) => m && m.id && m.id !== 'auto');
+                              const surfaceModels = nonAuto.filter((m: any) => getModelSurface(m) === 'chat');
+                              const poolToUse = surfaceModels.length > 0 ? surfaceModels : nonAuto;
+                              const topAuto = [...poolToUse]
                                 .map((m: any) => ({
                                   ...m,
                                   overallScore: m.overallScore ?? computeModelBenchmarks(m).overallScore,
@@ -1506,8 +1509,10 @@ const ChatbotMode: React.FC = () => {
                     </button>
 
                     {showModelSelector && (() => {
-                      const rankedModels = availableModels
-                        .filter((m: any) => m && m.id && m.id !== 'auto')
+                      const nonAuto = availableModels.filter((m: any) => m && m.id && m.id !== 'auto');
+                      const surfaceModels = nonAuto.filter((m: any) => getModelSurface(m) === 'chat');
+                      const baseModels = surfaceModels.length > 0 ? surfaceModels : nonAuto;
+                      const rankedModels = baseModels
                         .map((m: any) => ({
                           ...m,
                           overallScore: m.overallScore ?? computeModelBenchmarks(m).overallScore,
