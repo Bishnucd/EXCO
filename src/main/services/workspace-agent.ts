@@ -17,6 +17,7 @@ import {
   createConversation,
   updateConversation,
   createMessage,
+  updateMessage,
   getMessages,
 } from '@main/database';
 import { getApiKey as getStoredApiKey, decrypt } from '@main/services/credential-vault';
@@ -33,6 +34,7 @@ import {
   isQuotaOrModelUnavailableError,
   markKeyAuthFailed,
   markModelExhausted,
+  clearModelExhaustion,
   routeTurnWithOverviewer,
   type RoutedCandidate,
 } from '@main/services/model-router';
@@ -667,6 +669,9 @@ export interface RunWorkspaceAgentInput {
   workflowMode?: ModelCategory;
   accessLevel: PermissionLevel;
   skillContext?: string;
+  skipUserMessage?: boolean;
+  replaceAssistantMessageId?: string;
+  isRetry?: boolean;
 }
 
 export async function runWorkspaceAgent(input: RunWorkspaceAgentInput): Promise<{
@@ -674,6 +679,8 @@ export async function runWorkspaceAgent(input: RunWorkspaceAgentInput): Promise<
   userMessage: any;
   assistantMessage: any;
   steps: WorkspaceAgentStep[];
+  errorsFaced?: string[];
+  failoverNote?: string;
 }> {
   const {
     runId,
@@ -684,10 +691,12 @@ export async function runWorkspaceAgent(input: RunWorkspaceAgentInput): Promise<
     modelId: requestedModel,
     providerId: requestedProvider,
     keyId,
-    preferredFailover = true,
     workflowMode = 'standard',
     accessLevel,
     skillContext,
+    skipUserMessage,
+    replaceAssistantMessageId,
+    isRetry,
   } = input;
 
   if (!workspacePath || !fsSync.existsSync(workspacePath)) {
@@ -712,12 +721,14 @@ export async function runWorkspaceAgent(input: RunWorkspaceAgentInput): Promise<
       ? [...(prompt.trim() ? [{ type: 'text', text: prompt }] : []), ...attachments]
       : prompt;
 
-  const userMessage = createMessage({
-    conversationId: convId,
-    role: 'user',
-    content: normalizedContent,
-    status: 'complete',
-  });
+  const userMessage = skipUserMessage
+    ? null
+    : createMessage({
+        conversationId: convId,
+        role: 'user',
+        content: normalizedContent,
+        status: 'complete',
+      });
 
   // Resolve active API keys cleanly
   const allKeys = getApiKeys();
@@ -741,6 +752,9 @@ export async function runWorkspaceAgent(input: RunWorkspaceAgentInput): Promise<
   };
   activeRuns.set(runId, runState);
 
+  if (isRetry && requestedModel && requestedModel !== 'auto' && requestedModel !== 'default') {
+    clearModelExhaustion(requestedModel);
+  }
   const pool = await collectAllModelCandidates(allKeys, resolveKeySecret, runState.abortController.signal);
   if (pool.length === 0) {
     activeRuns.delete(runId);
@@ -766,7 +780,7 @@ export async function runWorkspaceAgent(input: RunWorkspaceAgentInput): Promise<
     surface: 'work',
     hasHeavyAttachments: false,
     hasAnyAttachment: Array.isArray(attachments) && attachments.length > 0,
-    preferredFailover: preferredFailover !== false,
+    preferredFailover: true,
     signal: runState.abortController.signal,
     onStatus: (msg) => emitAgentEvent({ runId, type: 'status', message: msg }),
   });
@@ -825,6 +839,7 @@ export async function runWorkspaceAgent(input: RunWorkspaceAgentInput): Promise<
   let totalTokens: any = undefined;
 
   const failedAuthKeys = new Set<string>();
+  const failoverErrors: string[] = [];
   let activeTurnNumber = 1;
   const callModelOnce = async (msgs: Array<{ role: 'user' | 'assistant'; content: any }>) => {
     let lastErr: any;
@@ -924,8 +939,9 @@ export async function runWorkspaceAgent(input: RunWorkspaceAgentInput): Promise<
           markModelExhausted(cand.keyId, cand.modelId, errMsg);
         }
         lastErr = new Error(errMsg);
+        failoverErrors.push(`${cand.modelId} (${cand.providerDisplayName || cand.providerId}): ${shortErr}`);
         const hasNext = candidates.slice(i + 1).some(c => !failedAuthKeys.has(c.keyId));
-        if (hasNext && (isQuotaOrModelUnavailableError(err) || preferredFailover !== false)) {
+        if (hasNext) {
           emitAgentEvent({
             runId,
             type: 'status',
@@ -1145,16 +1161,40 @@ export async function runWorkspaceAgent(input: RunWorkspaceAgentInput): Promise<
       status: s.status === 'completed' ? 'completed' : s.status === 'denied' || s.status === 'error' ? 'error' : 'pending',
     }));
 
-    const assistantMessage = createMessage({
-      conversationId: convId,
-      role: 'assistant',
-      content: finalReply,
-      modelId: usedModel,
-      providerId: usedProvider,
-      toolCalls: toolCallsForDb.length > 0 ? toolCallsForDb : undefined,
-      tokens: totalTokens,
-      status: 'complete',
-    });
+    const assistantMessage = replaceAssistantMessageId
+      ? (updateMessage(replaceAssistantMessageId, {
+          content: finalReply,
+          modelId: usedModel,
+          providerId: usedProvider,
+          toolCalls: toolCallsForDb.length > 0 ? toolCallsForDb : undefined,
+          tokens: totalTokens,
+          status: 'complete',
+        }) ||
+        createMessage({
+          conversationId: convId,
+          role: 'assistant',
+          content: finalReply,
+          modelId: usedModel,
+          providerId: usedProvider,
+          toolCalls: toolCallsForDb.length > 0 ? toolCallsForDb : undefined,
+          tokens: totalTokens,
+          status: 'complete',
+        }))
+      : createMessage({
+          conversationId: convId,
+          role: 'assistant',
+          content: finalReply,
+          modelId: usedModel,
+          providerId: usedProvider,
+          toolCalls: toolCallsForDb.length > 0 ? toolCallsForDb : undefined,
+          tokens: totalTokens,
+          status: 'complete',
+        });
+
+    const failoverNote =
+      failoverErrors.length > 0
+        ? `${failoverErrors.join('; ')}. Switched cleanly to ${usedModel}.`
+        : undefined;
 
     updateConversation(convId, { modelId: usedModel, providerId: usedProvider });
     emitAgentEvent({
@@ -1170,6 +1210,8 @@ export async function runWorkspaceAgent(input: RunWorkspaceAgentInput): Promise<
       userMessage,
       assistantMessage,
       steps: executedSteps,
+      errorsFaced: failoverErrors.length > 0 ? failoverErrors : undefined,
+      failoverNote,
     };
   } catch (err: any) {
     if (runState.aborted || runState.abortController.signal.aborted || !getConversation(convId!)) {
@@ -1182,20 +1224,36 @@ export async function runWorkspaceAgent(input: RunWorkspaceAgentInput): Promise<
       } as any;
     }
     const errText = `❌ **Workspace Agent Error**: ${err?.message || 'Execution failed'}`;
-    const assistantMessage = createMessage({
-      conversationId: convId,
-      role: 'assistant',
-      content: errText,
-      modelId: usedModel,
-      providerId: usedProvider,
-      status: 'error',
-    });
+    const assistantMessage = replaceAssistantMessageId
+      ? (updateMessage(replaceAssistantMessageId, {
+          content: errText,
+          modelId: usedModel,
+          providerId: usedProvider,
+          status: 'error',
+        }) ||
+        createMessage({
+          conversationId: convId,
+          role: 'assistant',
+          content: errText,
+          modelId: usedModel,
+          providerId: usedProvider,
+          status: 'error',
+        }))
+      : createMessage({
+          conversationId: convId,
+          role: 'assistant',
+          content: errText,
+          modelId: usedModel,
+          providerId: usedProvider,
+          status: 'error',
+        });
     emitAgentEvent({ runId, type: 'error', message: errText });
     return {
       conversationId: convId,
       userMessage,
       assistantMessage,
       steps: executedSteps,
+      errorsFaced: failoverErrors.length > 0 ? failoverErrors : [err?.message || 'Execution failed'],
     };
   } finally {
     activeRuns.delete(runId);

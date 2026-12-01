@@ -16,6 +16,8 @@ import {
   Archive,
   Loader2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   X,
   Plus,
   ArrowUp,
@@ -150,6 +152,23 @@ const ChatbotMode: React.FC = () => {
   const [openModelInfoId, setOpenModelInfoId] = useState<string | null>(null);
   const [openFailoverInfoId, setOpenFailoverInfoId] = useState<string | null>(null);
   const [failoverNotes, setFailoverNotes] = useState<Record<string, string>>({});
+  const [errorsFacedByMsgId, setErrorsFacedByMsgId] = useState<Record<string, string[]>>({});
+  const [messageVersions, setMessageVersions] = useState<
+    Record<
+      string,
+      Array<{
+        content: string | any[];
+        status: Message['status'];
+        modelId?: string;
+        providerId?: string;
+        tokens?: Message['tokens'];
+        failoverNote?: string;
+        errorsFaced?: string[];
+        createdAt: number;
+      }>
+    >
+  >({});
+  const [activeVersionIndex, setActiveVersionIndex] = useState<Record<string, number>>({});
 
   useEffect(() => {
     if (!openModelInfoId && !openFailoverInfoId) return;
@@ -410,8 +429,32 @@ const ChatbotMode: React.FC = () => {
 
     if (conversationId) {
       loadMessages(conversationId);
+      try {
+        const savedErrors = localStorage.getItem(`exco:msg-errors:${conversationId}`);
+        setErrorsFacedByMsgId(savedErrors ? JSON.parse(savedErrors) : {});
+        const savedNotes = localStorage.getItem(`exco:msg-notes:${conversationId}`);
+        setFailoverNotes(savedNotes ? JSON.parse(savedNotes) : {});
+        const savedVersions = localStorage.getItem(`exco:msg-versions:${conversationId}`);
+        if (savedVersions) {
+          const parsed = JSON.parse(savedVersions);
+          setMessageVersions(parsed.versions || {});
+          setActiveVersionIndex(parsed.activeIndex || {});
+        } else {
+          setMessageVersions({});
+          setActiveVersionIndex({});
+        }
+      } catch {
+        setErrorsFacedByMsgId({});
+        setFailoverNotes({});
+        setMessageVersions({});
+        setActiveVersionIndex({});
+      }
     } else {
       setMessages([]);
+      setErrorsFacedByMsgId({});
+      setFailoverNotes({});
+      setMessageVersions({});
+      setActiveVersionIndex({});
     }
     const timer = setTimeout(() => {
       textareaRef.current?.focus();
@@ -835,6 +878,23 @@ const ChatbotMode: React.FC = () => {
           return;
         }
         if (workResult?.userMessage && workResult?.assistantMessage) {
+          const msgId = workResult.assistantMessage.id;
+          const workErrors = Array.isArray((workResult as any).errorsFaced) ? (workResult as any).errorsFaced : [];
+          const workNote = (workResult as any).failoverNote;
+          if (workErrors.length > 0 && msgId) {
+            setErrorsFacedByMsgId(prev => {
+              const next = { ...prev, [msgId]: workErrors };
+              try { localStorage.setItem(`exco:msg-errors:${targetConvId}`, JSON.stringify(next)); } catch {}
+              return next;
+            });
+          }
+          if (workNote && msgId) {
+            setFailoverNotes(prev => {
+              const next = { ...prev, [msgId]: String(workNote) };
+              try { localStorage.setItem(`exco:msg-notes:${targetConvId}`, JSON.stringify(next)); } catch {}
+              return next;
+            });
+          }
           setMessages(prev => [
             ...prev.filter(m => m.id !== tempUserId),
             workResult.userMessage,
@@ -871,12 +931,21 @@ const ChatbotMode: React.FC = () => {
       }
 
       const failoverNote = (result as any)?.failoverNote || pendingFailoverNoteRef.current;
+      const errorsFaced = Array.isArray((result as any)?.errorsFaced) ? (result as any).errorsFaced : [];
       pendingFailoverNoteRef.current = null;
       if (failoverNote && result.assistantMessage?.id) {
-        setFailoverNotes(prev => ({
-          ...prev,
-          [result.assistantMessage.id]: String(failoverNote),
-        }));
+        setFailoverNotes(prev => {
+          const next = { ...prev, [result.assistantMessage.id]: String(failoverNote) };
+          try { localStorage.setItem(`exco:msg-notes:${targetConvId}`, JSON.stringify(next)); } catch {}
+          return next;
+        });
+      }
+      if (errorsFaced.length > 0 && result.assistantMessage?.id) {
+        setErrorsFacedByMsgId(prev => {
+          const next = { ...prev, [result.assistantMessage.id]: errorsFaced };
+          try { localStorage.setItem(`exco:msg-errors:${targetConvId}`, JSON.stringify(next)); } catch {}
+          return next;
+        });
       }
 
       setMessages(prev => [
@@ -999,11 +1068,73 @@ const ChatbotMode: React.FC = () => {
     }
   };
 
+  const persistVersions = (
+    convId: string,
+    versions: typeof messageVersions,
+    activeIdx: Record<string, number>
+  ) => {
+    try {
+      localStorage.setItem(
+        `exco:msg-versions:${convId}`,
+        JSON.stringify({ versions, activeIndex: activeIdx })
+      );
+    } catch {}
+  };
+
+  const handleSwitchMessageVersion = (messageId: string, delta: number) => {
+    const versions = messageVersions[messageId];
+    if (!versions || versions.length < 2) return;
+    const currentIdx = activeVersionIndex[messageId] ?? versions.length - 1;
+    const nextIdx = Math.max(0, Math.min(versions.length - 1, currentIdx + delta));
+    if (nextIdx === currentIdx) return;
+
+    const targetVer = versions[nextIdx];
+    const nextActiveIdx = { ...activeVersionIndex, [messageId]: nextIdx };
+    setActiveVersionIndex(nextActiveIdx);
+    if (conversationId) {
+      persistVersions(conversationId, messageVersions, nextActiveIdx);
+    }
+    setMessages(prev =>
+      prev.map(m =>
+        m.id === messageId
+          ? {
+              ...m,
+              content: targetVer.content,
+              status: targetVer.status,
+              modelId: targetVer.modelId,
+              providerId: targetVer.providerId,
+              tokens: targetVer.tokens,
+            }
+          : m
+      )
+    );
+    if (targetVer.failoverNote) {
+      setFailoverNotes(prev => ({ ...prev, [messageId]: targetVer.failoverNote! }));
+    } else {
+      setFailoverNotes(prev => {
+        const copy = { ...prev };
+        delete copy[messageId];
+        return copy;
+      });
+    }
+    if (targetVer.errorsFaced && targetVer.errorsFaced.length > 0) {
+      setErrorsFacedByMsgId(prev => ({ ...prev, [messageId]: targetVer.errorsFaced! }));
+    } else {
+      setErrorsFacedByMsgId(prev => {
+        const copy = { ...prev };
+        delete copy[messageId];
+        return copy;
+      });
+    }
+  };
+
   const handleRegenerate = async (messageId: string) => {
+    if (!conversationId || loading || streaming) return;
     const msgIndex = messages.findIndex(m => m.id === messageId);
     if (msgIndex === -1) return;
 
-    let userMsg: any = null;
+    const targetMsg = messages[msgIndex];
+    let userMsg: Message | null = null;
     for (let i = msgIndex - 1; i >= 0; i--) {
       if (messages[i].role === 'user') {
         userMsg = messages[i];
@@ -1012,42 +1143,187 @@ const ChatbotMode: React.FC = () => {
     }
     if (!userMsg) return;
 
-    setMessages(prev => prev.map(msg =>
-      msg.id === messageId ? { ...msg, content: '', status: 'streaming' as const, error: undefined } : msg
-    ));
+    // Snapshot current version before regenerating so user can compare with Back/Forward (< / >)
+    const existingVersions = messageVersions[messageId] || [
+      {
+        content: targetMsg.content,
+        status: targetMsg.status,
+        modelId: targetMsg.modelId,
+        providerId: targetMsg.providerId,
+        tokens: targetMsg.tokens,
+        failoverNote: failoverNotes[messageId],
+        errorsFaced: errorsFacedByMsgId[messageId],
+        createdAt: targetMsg.createdAt || Date.now(),
+      },
+    ];
+
+    const reqToken = ++activeRequestTokenRef.current;
+    const activeKey = apiKeys.find((k: any) => k.id === selectedKeyId) || apiKeys[0];
+    // Try the same model once first; if it fails, backend automatically fails over to another model/key
+    const sameModelId =
+      targetMsg.modelId &&
+      targetMsg.modelId !== 'No API Key' &&
+      targetMsg.modelId !== 'auto' &&
+      targetMsg.modelId !== 'default'
+        ? targetMsg.modelId
+        : selectedModel === 'category-best'
+        ? undefined
+        : selectedModel;
+
+    setLoading(true);
+    setStreamingContent('');
+    setLiveRoutingStatus(
+      sameModelId
+        ? `Retrying ${sameModelId} (auto-failover ready)...`
+        : 'Retrying with best available model...'
+    );
+    setMessages(prev =>
+      prev.map(msg =>
+        msg.id === messageId ? { ...msg, content: '', status: 'streaming' as const } : msg
+      )
+    );
 
     try {
-      const stream = await window.exco.chat.streamMessage({
-        conversationId: conversationId!,
-        content: typeof userMsg.content === 'string' ? userMsg.content : '',
-        modelId: selectedModel === 'category-best' ? 'auto' : selectedModel,
-      });
+      const promptContent = userMsg.content;
+      let newAssistant: Message | null = null;
+      let newFailoverNote: string | undefined;
+      let newErrorsFaced: string[] = [];
 
-      let fullContent = '';
-
-      for await (const chunk of stream) {
-        if (chunk.type === 'content' && chunk.content) {
-          fullContent += chunk.content;
-          setMessages(prev => prev.map(msg =>
-            msg.id === messageId ? { ...msg, content: fullContent } : msg
-          ));
-        } else if (chunk.type === 'error') {
-          setMessages(prev => prev.map(msg =>
-            msg.id === messageId ? { ...msg, status: 'error' as const, error: (chunk as any).error || 'Failed to regenerate response' } : msg
-          ));
-          break;
-        } else if (chunk.type === 'done') {
-          setMessages(prev => prev.map(msg =>
-            msg.id === messageId ? { ...msg, status: 'complete' as const, content: fullContent } : msg
-          ));
-          break;
-        }
+      if (chatFolders.length > 0) {
+        const runId = `work-retry-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const workResult = await window.exco.work.runAgent({
+          runId,
+          conversationId,
+          workspacePath: chatFolders[0].path,
+          workspacePaths: chatFolders.map(f => f.path),
+          prompt: promptContent,
+          keyId: activeKey?.id,
+          modelId: sameModelId,
+          providerId: targetMsg.providerId || activeKey?.providerId,
+          preferredFailover: true,
+          workflowMode,
+          accessLevel,
+          skillContext: buildActiveSkillContext(typeof promptContent === 'string' ? promptContent : ''),
+          skipUserMessage: true,
+          replaceAssistantMessageId: messageId,
+          isRetry: true,
+        });
+        if (activeRequestTokenRef.current !== reqToken) return;
+        newAssistant = workResult?.assistantMessage || null;
+        newFailoverNote = (workResult as any)?.failoverNote;
+        newErrorsFaced = Array.isArray((workResult as any)?.errorsFaced) ? (workResult as any).errorsFaced : [];
+      } else {
+        const result = await window.exco.chat.sendMessage({
+          conversationId,
+          content: promptContent,
+          providerId: targetMsg.providerId || activeKey?.providerId || 'custom',
+          keyId: activeKey?.id,
+          modelId: sameModelId,
+          preferredFailover: true,
+          workflowMode,
+          skillContext: buildActiveSkillContext(typeof promptContent === 'string' ? promptContent : ''),
+          skipUserMessage: true,
+          replaceAssistantMessageId: messageId,
+          isRetry: true,
+        });
+        if (activeRequestTokenRef.current !== reqToken || result?.aborted) return;
+        newAssistant = result?.assistantMessage || null;
+        newFailoverNote = (result as any)?.failoverNote || pendingFailoverNoteRef.current || undefined;
+        newErrorsFaced = Array.isArray((result as any)?.errorsFaced) ? (result as any).errorsFaced : [];
+        pendingFailoverNoteRef.current = null;
       }
+
+      if (newAssistant) {
+        const nextVersion = {
+          content: newAssistant.content,
+          status: newAssistant.status,
+          modelId: newAssistant.modelId,
+          providerId: newAssistant.providerId,
+          tokens: newAssistant.tokens,
+          failoverNote: newFailoverNote,
+          errorsFaced: newErrorsFaced,
+          createdAt: Date.now(),
+        };
+        const updatedVersionsList = [...existingVersions, nextVersion];
+        const nextVersionsMap = { ...messageVersions, [messageId]: updatedVersionsList };
+        const nextActiveMap = { ...activeVersionIndex, [messageId]: updatedVersionsList.length - 1 };
+        setMessageVersions(nextVersionsMap);
+        setActiveVersionIndex(nextActiveMap);
+        persistVersions(conversationId, nextVersionsMap, nextActiveMap);
+
+        if (newFailoverNote) {
+          setFailoverNotes(prev => {
+            const next = { ...prev, [messageId]: newFailoverNote! };
+            try { localStorage.setItem(`exco:msg-notes:${conversationId}`, JSON.stringify(next)); } catch {}
+            return next;
+          });
+        } else {
+          setFailoverNotes(prev => {
+            const copy = { ...prev };
+            delete copy[messageId];
+            return copy;
+          });
+        }
+        if (newErrorsFaced.length > 0) {
+          setErrorsFacedByMsgId(prev => {
+            const next = { ...prev, [messageId]: newErrorsFaced };
+            try { localStorage.setItem(`exco:msg-errors:${conversationId}`, JSON.stringify(next)); } catch {}
+            return next;
+          });
+        } else {
+          setErrorsFacedByMsgId(prev => {
+            const copy = { ...prev };
+            delete copy[messageId];
+            return copy;
+          });
+        }
+
+        setMessages(prev =>
+          prev.map(msg =>
+            msg.id === messageId
+              ? {
+                  ...msg,
+                  content: newAssistant!.content,
+                  status: newAssistant!.status,
+                  modelId: newAssistant!.modelId,
+                  providerId: newAssistant!.providerId,
+                  tokens: newAssistant!.tokens,
+                }
+              : msg
+          )
+        );
+      }
+      loadModelsAndUsage(activeKey?.id);
     } catch (error) {
+      if (activeRequestTokenRef.current !== reqToken) return;
       console.error('Regenerate error:', error);
-      setMessages(prev => prev.map(msg =>
-        msg.id === messageId ? { ...msg, status: 'error' as const, error: error instanceof Error ? error.message : 'Failed to regenerate' } : msg
-      ));
+      const errText = error instanceof Error ? error.message : 'Failed to regenerate response';
+      const errVersion = {
+        content: `Error: ${errText}`,
+        status: 'error' as const,
+        modelId: targetMsg.modelId,
+        providerId: targetMsg.providerId,
+        errorsFaced: [errText],
+        createdAt: Date.now(),
+      };
+      const updatedVersionsList = [...existingVersions, errVersion];
+      const nextVersionsMap = { ...messageVersions, [messageId]: updatedVersionsList };
+      const nextActiveMap = { ...activeVersionIndex, [messageId]: updatedVersionsList.length - 1 };
+      setMessageVersions(nextVersionsMap);
+      setActiveVersionIndex(nextActiveMap);
+      persistVersions(conversationId, nextVersionsMap, nextActiveMap);
+      setErrorsFacedByMsgId(prev => ({ ...prev, [messageId]: [errText] }));
+      setMessages(prev =>
+        prev.map(msg =>
+          msg.id === messageId ? { ...msg, content: errVersion.content, status: 'error' as const } : msg
+        )
+      );
+    } finally {
+      if (activeRequestTokenRef.current === reqToken) {
+        setLoading(false);
+        setStreamingContent('');
+        setLiveRoutingStatus('');
+      }
     }
   };
 
@@ -1344,11 +1620,43 @@ const ChatbotMode: React.FC = () => {
                           'p-1.5 rounded-md hover:bg-[rgb(var(--color-surface-hover))] hover:text-[rgb(var(--color-foreground))] transition-colors flex items-center gap-1 text-xs',
                           message.status === 'error' && 'text-[rgb(var(--color-error))] hover:bg-[rgb(var(--color-error))]/10'
                         )}
-                        title={message.status === 'error' ? 'Retry (switch model if needed)' : 'Reload / Regenerate response'}
+                        title={
+                          message.status === 'error'
+                            ? 'Retry same model once, then auto-switch on error'
+                            : 'Retry same model once, then auto-switch if it fails'
+                        }
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
                         <span className="text-[11px] font-medium">{message.status === 'error' ? 'Retry' : 'Reload'}</span>
                       </button>
+                    )}
+                    {(messageVersions[message.id]?.length || 0) > 1 && (
+                      <div className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded-md border border-[rgb(var(--color-border))] bg-[rgb(var(--color-surface))]/60 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => handleSwitchMessageVersion(message.id, -1)}
+                          disabled={(activeVersionIndex[message.id] ?? (messageVersions[message.id].length - 1)) <= 0}
+                          className="p-0.5 rounded hover:bg-[rgb(var(--color-surface-hover))] disabled:opacity-35 disabled:cursor-not-allowed"
+                          title="Previous response"
+                        >
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                        </button>
+                        <span className="px-1 font-mono text-[10px] text-[rgb(var(--color-foreground-muted))]">
+                          {(activeVersionIndex[message.id] ?? (messageVersions[message.id].length - 1)) + 1} / {messageVersions[message.id].length}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleSwitchMessageVersion(message.id, 1)}
+                          disabled={
+                            (activeVersionIndex[message.id] ?? (messageVersions[message.id].length - 1)) >=
+                            messageVersions[message.id].length - 1
+                          }
+                          className="p-0.5 rounded hover:bg-[rgb(var(--color-surface-hover))] disabled:opacity-35 disabled:cursor-not-allowed"
+                          title="Next response"
+                        >
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     )}
                     {(message.modelId || message.tokens) && (
                       <div className="relative inline-block" onPointerDown={e => e.stopPropagation()}>
@@ -1396,7 +1704,7 @@ const ChatbotMode: React.FC = () => {
                         )}
                       </div>
                     )}
-                    {failoverNotes[message.id] && (
+                    {(errorsFacedByMsgId[message.id]?.length > 0 || failoverNotes[message.id] || message.status === 'error') && (
                       <div className="relative inline-block" onPointerDown={e => e.stopPropagation()}>
                         <button
                           type="button"
@@ -1411,27 +1719,44 @@ const ChatbotMode: React.FC = () => {
                               ? 'bg-amber-500/20 border-amber-400/50 text-amber-300'
                               : 'border-amber-400/30 bg-amber-500/10 text-amber-400 hover:bg-amber-500/20'
                           )}
-                          title="View automatic model failover details"
+                          title="Errors faced during this work"
                         >
                           <AlertTriangle className="w-3 h-3" />
-                          <span>Failover</span>
+                          <span>Errors faced during this work</span>
+                          {errorsFacedByMsgId[message.id]?.length > 0 && (
+                            <span className="px-1 rounded-full bg-amber-500/25 text-[10px] font-mono">
+                              {errorsFacedByMsgId[message.id].length}
+                            </span>
+                          )}
                           <ChevronDown className={cn('w-3 h-3 transition-transform', openFailoverInfoId === message.id && 'rotate-180')} />
                         </button>
                         {openFailoverInfoId === message.id && (
                           <div
                             onClick={e => e.stopPropagation()}
-                            className="absolute left-0 top-full mt-1.5 z-40 w-[280px] sm:w-[340px] px-3 py-2.5 rounded-lg border border-amber-400/30 bg-[rgb(var(--color-surface))] shadow-2xl text-xs text-[rgb(var(--color-foreground))] animate-scale-in"
+                            className="absolute left-0 top-full mt-1.5 z-40 w-[300px] sm:w-[360px] max-h-60 overflow-y-auto px-3 py-2.5 rounded-lg border border-amber-400/30 bg-[rgb(var(--color-surface))] shadow-2xl text-xs text-[rgb(var(--color-foreground))] animate-scale-in space-y-2"
                           >
-                            <div className="flex items-center gap-1.5 font-semibold text-amber-400 mb-1">
+                            <div className="flex items-center gap-1.5 font-semibold text-amber-400">
                               <Zap className="w-3.5 h-3.5" />
-                              <span>Automatic Model Failover</span>
+                              <span>Errors faced during this work</span>
                             </div>
-                            <p className="text-[11px] leading-relaxed text-[rgb(var(--color-foreground-muted))] break-words">
-                              {failoverNotes[message.id]
-                                .replace(/^>\s*⚡\s*\*\*Automatic Model Failover\*\*:\s*/i, '')
-                                .replace(/\*\*/g, '')
-                                .trim()}
-                            </p>
+                            {errorsFacedByMsgId[message.id]?.length > 0 ? (
+                              <ul className="space-y-1.5 list-disc pl-4 text-[11px] leading-relaxed text-[rgb(var(--color-foreground-muted))] break-words">
+                                {errorsFacedByMsgId[message.id].map((errItem, idx) => (
+                                  <li key={idx}>{errItem}</li>
+                                ))}
+                              </ul>
+                            ) : failoverNotes[message.id] ? (
+                              <p className="text-[11px] leading-relaxed text-[rgb(var(--color-foreground-muted))] break-words">
+                                {failoverNotes[message.id]
+                                  .replace(/^>\s*⚡\s*\*\*Automatic Model Failover\*\*:\s*/i, '')
+                                  .replace(/\*\*/g, '')
+                                  .trim()}
+                              </p>
+                            ) : (
+                              <p className="text-[11px] leading-relaxed text-[rgb(var(--color-error))] break-words">
+                                {typeof message.content === 'string' ? message.content : 'Failed to generate response.'}
+                              </p>
+                            )}
                           </div>
                         )}
                       </div>

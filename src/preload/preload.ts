@@ -61,7 +61,7 @@ const chatApi = {
   deleteConversation: createInvoke<string, void>('chat:delete-conversation'),
   archiveConversation: createInvoke<string, Conversation>('chat:archive-conversation'),
   getMessages: createInvoke<string, Message[]>('chat:get-messages'),
-  sendMessage: createInvoke<{ conversationId: string; content: string | any[]; attachments?: any[]; modelId?: string; providerId?: string; keyId?: string; preferredFailover?: boolean; workflowMode?: 'turbo' | 'standard' | 'deep-thought'; skillContext?: string }, { aborted?: boolean; userMessage: Message; assistantMessage: Message; routing?: { taskType: string; selectedModel: string; selectedProvider: string; overviewerModelId?: string; failoverCount?: number } }>('chat:send-message'),
+  sendMessage: createInvoke<{ conversationId: string; content: string | any[]; attachments?: any[]; modelId?: string; providerId?: string; keyId?: string; preferredFailover?: boolean; workflowMode?: 'turbo' | 'standard' | 'deep-thought'; skillContext?: string; skipUserMessage?: boolean; replaceAssistantMessageId?: string; isRetry?: boolean }, { aborted?: boolean; userMessage: Message; assistantMessage: Message; failoverNote?: string; errorsFaced?: string[]; routing?: { taskType: string; selectedModel: string; selectedProvider: string; overviewerModelId?: string; failoverCount?: number } }>('chat:send-message'),
   streamMessage: createInvoke<{ conversationId: string; content: string | any[]; modelId: string }, AsyncIterable<StreamChunk>>('chat:stream-message'),
   cancelStream: createInvoke<string, void>('chat:cancel-stream'),
   regenerateMessage: createInvoke<string, Message>('chat:regenerate-message'),
@@ -315,7 +315,10 @@ const workAgentApi = {
     workflowMode?: 'turbo' | 'standard' | 'deep-thought';
     accessLevel: 'ask' | 'selected-folder' | 'full-access';
     skillContext?: string;
-  }, { conversationId: string; userMessage: any; assistantMessage: any; steps: any[] }>('work:run-agent'),
+    skipUserMessage?: boolean;
+    replaceAssistantMessageId?: string;
+    isRetry?: boolean;
+  }, { conversationId: string; userMessage: any; assistantMessage: any; steps: any[]; errorsFaced?: string[]; failoverNote?: string }>('work:run-agent'),
   listConversations: createInvoke<void, Conversation[]>('work:list-conversations'),
   approveAction: createInvoke<{ runId: string; stepId: string; decision: 'allow-once' | 'allow-run' | 'deny' }, boolean>('work:approve-action'),
   cancelAgent: createInvoke<string, boolean>('work:cancel-agent'),

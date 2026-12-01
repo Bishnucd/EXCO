@@ -132,6 +132,7 @@ import {
   markKeyAuthFailed,
   routeTurnWithOverviewer,
   markModelExhausted,
+  clearModelExhaustion,
   isQuotaOrModelUnavailableError,
   checkKeyPaidAccess,
   isNonChatUtilityModel,
@@ -821,7 +822,7 @@ export function registerChatHandlers(): void {
     return getMessages(conversationId);
   });
 
-  ipcMain.handle(IPC_CHANNELS.CHAT_SEND_MESSAGE, async (_event, { conversationId, content, attachments, modelId: requestedModel, providerId: requestedProvider, keyId, preferredFailover, workflowMode, skillContext }) => {
+  ipcMain.handle(IPC_CHANNELS.CHAT_SEND_MESSAGE, async (_event, { conversationId, content, attachments, modelId: requestedModel, providerId: requestedProvider, keyId, preferredFailover, workflowMode, skillContext, skipUserMessage, replaceAssistantMessageId, isRetry }) => {
     if (isConversationAbortedOrDeleted(conversationId)) {
       return { aborted: true, userMessage: null as any, assistantMessage: null as any };
     }
@@ -833,13 +834,15 @@ export function registerChatHandlers(): void {
         ]
       : content;
 
-    // Create user message
-    const userMessage = createMessage({
-      conversationId,
-      role: 'user',
-      content: normalizedContent,
-      status: 'complete',
-    });
+    // Create user message unless regenerating an existing reply
+    const userMessage = skipUserMessage
+      ? null
+      : createMessage({
+          conversationId,
+          role: 'user',
+          content: normalizedContent,
+          status: 'complete',
+        });
 
     const abortController = new AbortController();
     let ctrlSet = activeChatAbortControllers.get(conversationId);
@@ -865,6 +868,9 @@ export function registerChatHandlers(): void {
       };
 
       emitStatus('Checking available keys & models...');
+      if (isRetry && !isAutoRequested && requestedModel) {
+        clearModelExhaustion(requestedModel);
+      }
       const allKeys = getApiKeys();
       const pool = await collectAllModelCandidates(allKeys, resolveKeySecretForRouter, abortController.signal);
 
@@ -912,7 +918,7 @@ export function registerChatHandlers(): void {
         reasoningEffort: conv?.reasoningEffort,
         hasHeavyAttachments,
         hasAnyAttachment,
-        preferredFailover: preferredFailover !== false,
+        preferredFailover: true,
         signal: abortController.signal,
         onStatus: msg => emitStatus(msg),
       });
@@ -952,8 +958,9 @@ export function registerChatHandlers(): void {
       // Skip remaining candidates sharing a failed auth/invalid key and switch to next working candidate
       const failedAuthKeys = new Set<string>();
       const failoverErrors: string[] = [];
+      let allCandidatesFailed = false;
       let attemptsMade = 0;
-      for (let attempt = 0; attempt < candidatesToTry.length && attemptsMade < 14; attempt++) {
+      for (let attempt = 0; attempt < candidatesToTry.length && attemptsMade < 40; attempt++) {
         if (isConversationAbortedOrDeleted(conversationId, abortController.signal)) {
           return { aborted: true, userMessage: null as any, assistantMessage: null as any };
         }
@@ -1184,8 +1191,8 @@ export function registerChatHandlers(): void {
             markModelExhausted(cand.keyId, cand.modelId, errStr);
           }
           const hasNext = candidatesToTry.slice(attempt + 1).some(c => !failedAuthKeys.has(c.keyId));
-          if ((isQuotaOrModelUnavailableError(err) || preferredFailover !== false) && hasNext) {
-            failoverErrors.push(`**${cand.modelId}** (${cand.providerDisplayName}): ${shortErr}`);
+          failoverErrors.push(`${cand.modelId} (${cand.providerDisplayName}): ${shortErr}`);
+          if (hasNext) {
             emitStatus(
               `⚠️ ${cand.providerDisplayName} (${cand.modelId}) failed: ${shortErr} — switching to working model...`,
               { modelId: cand.modelId, providerId: cand.providerId }
@@ -1197,6 +1204,7 @@ export function registerChatHandlers(): void {
           }
 
           console.error('Provider complete error:', err);
+          allCandidatesFailed = true;
           assistantContent = `Error generating response with **${cand.modelId}**: ${err instanceof Error ? err.message : String(err)}`;
           usedModelId = cand.modelId;
           usedProviderId = cand.providerId;
@@ -1214,15 +1222,33 @@ export function registerChatHandlers(): void {
 
       // Failover note is sent as metadata — not prepended to the response content
 
-      const assistantMessage = createMessage({
-        conversationId,
-        role: 'assistant',
-        content: assistantContent,
-        modelId: usedModelId,
-        providerId: usedProviderId,
-        status: 'complete',
-        tokens,
-      });
+      const msgStatus: 'complete' | 'error' = allCandidatesFailed ? 'error' : 'complete';
+      const assistantMessage = replaceAssistantMessageId
+        ? (updateMessage(replaceAssistantMessageId, {
+            content: assistantContent,
+            modelId: usedModelId,
+            providerId: usedProviderId,
+            status: msgStatus,
+            tokens,
+          }) ||
+          createMessage({
+            conversationId,
+            role: 'assistant',
+            content: assistantContent,
+            modelId: usedModelId,
+            providerId: usedProviderId,
+            status: msgStatus,
+            tokens,
+          }))
+        : createMessage({
+            conversationId,
+            role: 'assistant',
+            content: assistantContent,
+            modelId: usedModelId,
+            providerId: usedProviderId,
+            status: msgStatus,
+            tokens,
+          });
 
       sendToRenderer('chat:live-progress', {
         conversationId,
@@ -1232,12 +1258,14 @@ export function registerChatHandlers(): void {
         taskType: decision.taskType,
         overviewerModelId: decision.overviewerUsed?.modelId,
         failoverNote: failoverTransitionNote || undefined,
+        errorsFaced: failoverErrors.length > 0 ? failoverErrors : undefined,
       });
 
       return {
         userMessage,
         assistantMessage,
         failoverNote: failoverTransitionNote || undefined,
+        errorsFaced: failoverErrors.length > 0 ? failoverErrors : undefined,
         routing: {
           taskType: decision.taskType,
           selectedModel: usedModelId,

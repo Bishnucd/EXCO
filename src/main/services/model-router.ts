@@ -142,6 +142,16 @@ export function markModelExhausted(keyId: string, modelId: string, reason = 'quo
   }
 }
 
+export function clearModelExhaustion(modelId?: string): void {
+  if (!modelId) return;
+  const suffix = `::${modelId}`;
+  for (const k of Array.from(exhaustedUntil.keys())) {
+    if (k.endsWith(suffix)) {
+      exhaustedUntil.delete(k);
+    }
+  }
+}
+
 export function isModelExhausted(keyId: string, modelId: string): boolean {
   const kid = keyId || 'default';
   const keyEntry = exhaustedKeysUntil.get(kid);
