@@ -37,6 +37,10 @@ import {
   Terminal,
   CheckCircle2,
   XCircle,
+  Edit3,
+  Trash2,
+  FolderTree,
+  Play,
 } from 'lucide-react';
 import { marked } from 'marked';
 import {
@@ -79,6 +83,17 @@ marked.setOptions({
   gfm: true,
 });
 
+interface AgentStep {
+  id: string;
+  tool: string;
+  args: Record<string, any>;
+  thought?: string;
+  major: boolean;
+  status: 'pending-approval' | 'running' | 'completed' | 'denied' | 'error';
+  output?: string;
+  error?: string;
+}
+
 interface Message {
   id: string;
   conversationId: string;
@@ -89,6 +104,8 @@ interface Message {
   providerId?: string;
   status: 'pending' | 'streaming' | 'complete' | 'error';
   tokens?: { inputTokens: number; outputTokens: number; totalTokens: number };
+  toolCalls?: any[];
+  steps?: AgentStep[];
 }
 
 interface Conversation {
@@ -149,6 +166,9 @@ const ChatbotMode: React.FC = () => {
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [liveRoutingStatus, setLiveRoutingStatus] = useState<string>('');
   const [streamingContent, setStreamingContent] = useState<string>('');
+  const [liveSteps, setLiveSteps] = useState<AgentStep[]>([]);
+  const [expandedSteps, setExpandedSteps] = useState<Record<string, boolean>>({});
+  const activeWorkRunIdRef = useRef<string>('');
   const [openModelInfoId, setOpenModelInfoId] = useState<string | null>(null);
   const [openFailoverInfoId, setOpenFailoverInfoId] = useState<string | null>(null);
   const [failoverNotes, setFailoverNotes] = useState<Record<string, string>>({});
@@ -462,10 +482,31 @@ const ChatbotMode: React.FC = () => {
     return () => clearTimeout(timer);
   }, [conversationId]);
 
+  // Subscribe to real-time autonomous workspace agent steps & file changes
+  useEffect(() => {
+    if (!window.exco.work?.onAgentEvent) return;
+    const unsub = window.exco.work.onAgentEvent((ev: any) => {
+      if (!ev || !activeWorkRunIdRef.current || ev.runId !== activeWorkRunIdRef.current) return;
+      if (ev.type === 'status' && ev.message) {
+        setLiveRoutingStatus(ev.message);
+      } else if ((ev.type === 'step-update' || ev.type === 'approval-required') && ev.step) {
+        setLiveSteps(prev => {
+          const exists = prev.some(s => s.id === ev.step.id);
+          return exists ? prev.map(s => (s.id === ev.step.id ? ev.step : s)) : [...prev, ev.step];
+        });
+      } else if (ev.type === 'files-changed') {
+        chatFolders.forEach(f => {
+          void loadFileTree(f.path);
+        });
+      }
+    });
+    return () => unsub();
+  }, [chatFolders, loadFileTree]);
+
   // Auto-scroll to bottom
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, streamingContent]);
+  }, [messages, streamingContent, liveSteps]);
 
   // Auto-resize textarea
   useEffect(() => {
@@ -495,7 +536,22 @@ const ChatbotMode: React.FC = () => {
       ) {
         return;
       }
-      setMessages(msgs);
+      const mapped: Message[] = (msgs || []).map((m: any) => ({
+        ...m,
+        steps: Array.isArray(m.toolCalls)
+          ? m.toolCalls.map((tc: any) => ({
+              id: tc.id,
+              tool: tc.name,
+              args: tc.arguments || {},
+              thought: tc.arguments?.__thought,
+              major: Boolean(tc.arguments?.__major),
+              status: tc.status === 'completed' ? 'completed' : tc.status === 'error' ? 'error' : 'completed',
+              output: tc.result,
+              error: tc.error,
+            }))
+          : undefined,
+      }));
+      setMessages(mapped);
     } catch (error) {
       console.error('Failed to load messages:', error);
     }
@@ -853,6 +909,8 @@ const ChatbotMode: React.FC = () => {
 
       if (chatFolders.length > 0 && window.exco.work?.runAgent) {
         const runId = `run-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        activeWorkRunIdRef.current = runId;
+        setLiveSteps([]);
         setLiveRoutingStatus(`Working in ${chatFolders[0].name}...`);
         const workResult: any = await window.exco.work.runAgent({
           runId,
@@ -895,11 +953,13 @@ const ChatbotMode: React.FC = () => {
               return next;
             });
           }
+          const finalSteps: AgentStep[] = Array.isArray(workResult.steps) ? workResult.steps : [];
           setMessages(prev => [
             ...prev.filter(m => m.id !== tempUserId),
             workResult.userMessage,
-            workResult.assistantMessage,
+            { ...workResult.assistantMessage, steps: finalSteps },
           ]);
+          setLiveSteps([]);
         }
         chatFolders.forEach(f => {
           void loadFileTree(f.path);
@@ -980,6 +1040,7 @@ const ChatbotMode: React.FC = () => {
         setLoading(false);
         setStreamingContent('');
         setLiveRoutingStatus('');
+        setLiveSteps([]);
       }
     }
   };
@@ -1191,6 +1252,8 @@ const ChatbotMode: React.FC = () => {
 
       if (chatFolders.length > 0) {
         const runId = `work-retry-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        activeWorkRunIdRef.current = runId;
+        setLiveSteps([]);
         const workResult = await window.exco.work.runAgent({
           runId,
           conversationId,
@@ -1323,6 +1386,7 @@ const ChatbotMode: React.FC = () => {
         setLoading(false);
         setStreamingContent('');
         setLiveRoutingStatus('');
+        setLiveSteps([]);
       }
     }
   };
@@ -1358,6 +1422,133 @@ const ChatbotMode: React.FC = () => {
     if (conversationId === id) {
       navigate('/chat', { replace: true });
     }
+  };
+
+  const handleDecision = async (stepId: string, decision: 'allow-once' | 'allow-run' | 'deny') => {
+    const runId = activeWorkRunIdRef.current;
+    if (!runId || !window.exco.work?.approveAction) return;
+    await window.exco.work.approveAction({ runId, stepId, decision });
+  };
+
+  const renderAgentStepsList = (steps?: AgentStep[], isLiveTurn = false) => {
+    if (!steps || steps.length === 0) return null;
+    return (
+      <div className="space-y-2 my-3">
+        {steps.map(step => {
+          const isOpen = Boolean(expandedSteps[step.id]) || step.status === 'pending-approval';
+          const targetDesc =
+            step.tool === 'run_command'
+              ? step.args?.command
+              : step.args?.path || step.args?.pattern || step.args?.dir || '.';
+
+          const toolIcon =
+            step.tool === 'run_command' ? (
+              <Terminal className="w-3.5 h-3.5 text-amber-400" />
+            ) : step.tool === 'write_file' || step.tool === 'edit_file' ? (
+              <Edit3 className="w-3.5 h-3.5 text-emerald-400" />
+            ) : step.tool === 'delete_file' ? (
+              <Trash2 className="w-3.5 h-3.5 text-red-400" />
+            ) : step.tool === 'search_files' ? (
+              <Search className="w-3.5 h-3.5 text-sky-400" />
+            ) : step.tool === 'list_dir' ? (
+              <FolderTree className="w-3.5 h-3.5 text-purple-400" />
+            ) : (
+              <FileText className="w-3.5 h-3.5 text-sky-400" />
+            );
+
+          return (
+            <div
+              key={step.id}
+              className={cn(
+                'rounded-xl border text-xs overflow-hidden transition-colors',
+                step.status === 'pending-approval'
+                  ? 'border-amber-500/50 bg-amber-500/10'
+                  : step.status === 'denied' || step.status === 'error'
+                  ? 'border-red-500/35 bg-red-500/5'
+                  : 'border-[rgb(var(--color-border))] bg-[rgb(var(--color-surface))]/80'
+              )}
+            >
+              <button
+                type="button"
+                onClick={() => setExpandedSteps(prev => ({ ...prev, [step.id]: !prev[step.id] }))}
+                className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-[rgb(var(--color-surface-hover))]/60 whitespace-normal"
+              >
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  {toolIcon}
+                  <span className="font-mono font-semibold text-[rgb(var(--color-foreground))]">{step.tool}</span>
+                  {step.major && (
+                    <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 text-[10px] font-semibold uppercase">
+                      Major
+                    </span>
+                  )}
+                  <span className="text-[rgb(var(--color-foreground-muted))] truncate font-mono">{String(targetDesc || '')}</span>
+                </div>
+
+                <div className="flex items-center gap-1.5 flex-shrink-0">
+                  {step.status === 'running' && <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-400" />}
+                  {step.status === 'completed' && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />}
+                  {(step.status === 'denied' || step.status === 'error') && <XCircle className="w-3.5 h-3.5 text-red-400" />}
+                  {step.status === 'pending-approval' && (
+                    <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[10px] font-bold">
+                      Needs Approval
+                    </span>
+                  )}
+                  <ChevronDown className={cn('w-3.5 h-3.5 transition-transform', isOpen && 'rotate-180')} />
+                </div>
+              </button>
+
+              {isOpen && (
+                <div className="px-3 pb-2.5 pt-1 border-t border-[rgb(var(--color-border))] space-y-2">
+                  {step.thought && (
+                    <p className="text-[11px] text-[rgb(var(--color-foreground-muted))] italic">{step.thought}</p>
+                  )}
+
+                  {step.status === 'pending-approval' && isLiveTurn && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleDecision(step.id, 'allow-once')}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold whitespace-nowrap flex-shrink-0"
+                      >
+                        <Play className="w-3 h-3" />
+                        <span>Approve Action</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDecision(step.id, 'allow-run')}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[rgb(var(--color-primary))] hover:bg-[rgb(var(--color-primary-hover))] text-white text-xs font-semibold whitespace-nowrap flex-shrink-0"
+                      >
+                        <ShieldCheck className="w-3 h-3" />
+                        <span>Allow All This Run</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDecision(step.id, 'deny')}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-500/40 text-red-400 hover:bg-red-500/10 text-xs font-semibold whitespace-nowrap flex-shrink-0"
+                      >
+                        <X className="w-3 h-3" />
+                        <span>Deny</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {step.output && (
+                    <pre className="p-2 rounded bg-[rgb(var(--color-code-bg))] text-[11px] font-mono overflow-x-auto max-h-48 whitespace-pre-wrap">
+                      {step.output}
+                    </pre>
+                  )}
+                  {step.error && (
+                    <pre className="p-2 rounded bg-red-500/10 text-red-400 text-[11px] font-mono overflow-x-auto max-h-36 whitespace-pre-wrap">
+                      {step.error}
+                    </pre>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
   };
 
   const renderMessageContent = (content: string | any[]) => {
@@ -1592,6 +1783,7 @@ const ChatbotMode: React.FC = () => {
                       bgImageFit={assistantBubble?.bgImageFit}
                     />
                     <div className="relative z-10 message-content">
+                      {renderAgentStepsList(message.steps, false)}
                       {renderMessageContent(message.content)}
                     </div>
 
@@ -1774,6 +1966,7 @@ const ChatbotMode: React.FC = () => {
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-400 flex-shrink-0" />
                   <span className="truncate">{liveRoutingStatus || 'Preparing response...'}</span>
                 </div>
+                {renderAgentStepsList(liveSteps, true)}
                 {streamingContent && (
                   <div
                     className="relative overflow-hidden message-bubble assistant"
