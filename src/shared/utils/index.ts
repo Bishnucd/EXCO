@@ -941,6 +941,34 @@ const HINT_PROFILES: Array<{ keywords: string[]; profile: ApiKeyProfile }> = [
   },
 ];
 
+/**
+ * Returns true if a model entry belongs to OpenRouter's free catalog (":free" or $0 prompt/completion pricing).
+ */
+export function isOpenRouterFreeModel(model: {
+  id?: string;
+  model?: string;
+  modelId?: string;
+  slug?: string;
+  name?: string;
+  tier?: string;
+  free?: boolean;
+  pricing?: { prompt?: any; completion?: any };
+}): boolean {
+  const idLower = String(model?.id || model?.model || model?.modelId || model?.slug || model?.name || '')
+    .trim()
+    .toLowerCase();
+  if (!idLower) return false;
+  if (idLower.includes(':free') || idLower === 'openrouter/free') return true;
+  if (model?.pricing && typeof model.pricing === 'object') {
+    const promptCost = Number(model.pricing.prompt);
+    const completionCost = Number(model.pricing.completion);
+    if (Number.isFinite(promptCost) && Number.isFinite(completionCost) && promptCost === 0 && completionCost === 0) {
+      return true;
+    }
+  }
+  return model?.free === true || model?.tier === 'free';
+}
+
 export function inferModelTier(
   model: { id?: string; tier?: string; free?: boolean; pricing?: { prompt?: any; completion?: any } },
   profileOrProvider?: ApiKeyProfile | string,

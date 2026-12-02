@@ -4,7 +4,7 @@
  */
 
 import { BaseAIProvider, registerProvider, type CompletionOptions, type CompletionResponse, type StreamCallbacks } from './base';
-import { resolveApiKeyProfile, inferModelTier } from '@shared/utils';
+import { resolveApiKeyProfile, inferModelTier, isOpenRouterFreeModel } from '@shared/utils';
 import type { AIProvider, AIModel, TokenUsage, ToolCall } from '@shared/types';
 
 interface OpenAIMessage {
@@ -328,6 +328,7 @@ export class OpenAIProvider extends BaseAIProvider {
           (!Array.isArray(m?.output_modalities) || m.output_modalities.length === 0 || m.output_modalities.includes('text')) &&
           (!Array.isArray(m?.input_modalities) || m.input_modalities.length === 0 || m.input_modalities.includes('text'))
       );
+      const isOpenRouterEndpoint = this.getType() === 'openrouter' || cleanBase.includes('openrouter.ai');
       const filtered = this.getType() === 'openai'
         ? accessibleList.filter((m: any) => {
             const idStr = String(m?.id || m?.model || m?.modelId || m?.slug || m?.name || '');
@@ -338,6 +339,8 @@ export class OpenAIProvider extends BaseAIProvider {
             }
             return idL.includes('gpt') || /^o[134](-|$)/.test(idL) || idL.startsWith('chatgpt');
           })
+        : isOpenRouterEndpoint
+        ? accessibleList.filter((m: any) => isOpenRouterFreeModel(m))
         : accessibleList;
 
       return filtered

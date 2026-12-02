@@ -109,6 +109,7 @@ import {
   inferProviderFromApiKey,
   resolveApiKeyProfile,
   inferModelTier,
+  isOpenRouterFreeModel,
   computeModelBenchmarks,
   scoreModelForWorkflowCategory,
   type ModelCategory,
@@ -2488,12 +2489,14 @@ async function extractAndPersistProviderModels(provider: AIProvider): Promise<AI
       new Promise<any[]>(resolve => setTimeout(() => resolve([]), 4500)),
     ]);
 
+    const isOpenRouterSource = provider.type === 'openrouter' || resolvedBaseUrl.includes('openrouter.ai');
     const keyAllowsPaid = secret ? await checkKeyPaidAccess(provider.type, secret, resolvedBaseUrl) : false;
     const isKeylessEndpoint = !secret && provider.type !== 'openrouter';
     const fetched = (Array.isArray(rawFetched) ? rawFetched : []).filter(m => {
       if (!m || !m.id) return false;
       if (m.isAvailable === false || m.available === false) return false;
       if (isNonChatUtilityModel(m.id, m.name || '')) return false;
+      if (isOpenRouterSource && !isOpenRouterFreeModel(m)) return false;
       if (!isKeylessEndpoint) {
         const tier = m.tier || inferModelTier(m, hintProfile, secret);
         if (tier === 'paid' && !keyAllowsPaid) return false;
@@ -2503,7 +2506,12 @@ async function extractAndPersistProviderModels(provider: AIProvider): Promise<AI
 
     const fetchedIds = new Set(fetched.map((m: any) => m.id));
     const preservedManual = (provider.models || []).filter(
-      (m: any) => m && m.id && !fetchedIds.has(m.id) && !isNonChatUtilityModel(m.id, m.name || '')
+      (m: any) =>
+        m &&
+        m.id &&
+        !fetchedIds.has(m.id) &&
+        !isNonChatUtilityModel(m.id, m.name || '') &&
+        (!isOpenRouterSource || isOpenRouterFreeModel(m))
     );
     const modelsToSave = fetched.length > 0 ? [...fetched, ...preservedManual] : provider.models || [];
     const baseImproved = !provider.config?.baseUrl && resolvedBaseUrl;
@@ -2731,12 +2739,14 @@ export function registerProviderHandlers(): void {
       } catch {
         rawList = [];
       }
+      const isOpenRouterSource = provider.type === 'openrouter' || resolvedBaseUrl.includes('openrouter.ai');
       const keyAllowsPaid = secret ? await checkKeyPaidAccess(provider.type, secret, resolvedBaseUrl) : false;
       const isKeylessEndpoint = !secret && provider.type !== 'openrouter';
       const fetched = (Array.isArray(rawList) ? rawList : []).filter((m: any) => {
         if (!m || !m.id) return false;
         if (m.isAvailable === false || m.available === false) return false;
         if (isNonChatUtilityModel(m.id, m.name || '')) return false;
+        if (isOpenRouterSource && !isOpenRouterFreeModel(m)) return false;
         if (!isKeylessEndpoint) {
           const tier = m.tier || inferModelTier(m, hintProfile, secret);
           if (tier === 'paid' && !keyAllowsPaid) return false;
@@ -2745,10 +2755,21 @@ export function registerProviderHandlers(): void {
       });
       const fetchedIds = new Set(fetched.map((m: any) => m.id));
       const preservedManual = (provider.models || []).filter(
-        (m: any) => m && m.id && !fetchedIds.has(m.id) && !isNonChatUtilityModel(m.id, m.name || '')
+        (m: any) =>
+          m &&
+          m.id &&
+          !fetchedIds.has(m.id) &&
+          !isNonChatUtilityModel(m.id, m.name || '') &&
+          (!isOpenRouterSource || isOpenRouterFreeModel(m))
       );
       const candidatesBase = fetched.length > 0 ? [...fetched, ...preservedManual] : (provider.models || []).filter(
-        (m: any) => m && m.id && m.isAvailable !== false && m.available !== false && !isNonChatUtilityModel(m.id, m.name || '')
+        (m: any) =>
+          m &&
+          m.id &&
+          m.isAvailable !== false &&
+          m.available !== false &&
+          !isNonChatUtilityModel(m.id, m.name || '') &&
+          (!isOpenRouterSource || isOpenRouterFreeModel(m))
       );
 
       if (candidatesBase.length === 0) {
@@ -2966,12 +2987,14 @@ export function registerProviderHandlers(): void {
         ? new Set(gatewayUsageData.allowedModels.map((x: any) => String(x).toLowerCase()))
         : null;
       const keyAllowsPaid = await checkKeyPaidAccess(resolvedType, secret, baseUrl, gatewayUsageData);
+      const isOpenRouterSource = resolvedType === 'openrouter' || baseUrl.includes('openrouter.ai');
 
       const filteredList = models
         .map(m => {
           if (!m || !m.id) return null;
           if (m.isAvailable === false || m.available === false) return null;
           if (isNonChatUtilityModel(m.id, m.name || '')) return null;
+          if (isOpenRouterSource && !isOpenRouterFreeModel(m)) return null;
           if (isModelExhausted(entry.id, m.id)) return null;
           const resolvedTier = m.tier || inferModelTier(m, profile, secret);
           if (resolvedTier === 'paid' && !keyAllowsPaid) {

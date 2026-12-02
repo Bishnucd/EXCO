@@ -14,6 +14,7 @@ import {
   getModelSurface,
   inferModelTier,
   inferProviderFromApiKey,
+  isOpenRouterFreeModel,
   resolveApiKeyProfile,
   scoreModelForWorkflowCategory,
   type ModelCategory,
@@ -781,12 +782,14 @@ export async function collectAllModelCandidates(
         }
 
         const keyAllowsPaid = await checkKeyPaidAccess(resolvedProviderId, secret, profile.baseUrl);
+        const isOpenRouterSource = resolvedProviderId === 'openrouter' || Boolean(profile.baseUrl?.includes('openrouter.ai'));
 
         for (const m of rawModels) {
           const mId = String(m?.id || '').trim();
           if (!mId) continue;
           if (m?.isAvailable === false || m?.available === false) continue;
           if (isNonChatUtilityModel(mId, m?.name || '')) continue;
+          if (isOpenRouterSource && !isOpenRouterFreeModel(m)) continue;
 
           const dedupeKey = modelKey(entry.id, mId);
           if (seenKeyModel.has(dedupeKey)) continue;
