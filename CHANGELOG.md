@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.2.1
+
+- **9-Step First-Time Onboarding Tour**:
+  - Interactive spotlight tour that dims the rest of the interface and highlights each core control (`New Chat`, `AI Providers`, `API Keys`, `AI Skills`, `Select Folder`, `Model Selector`, `Live Voice`, and the composer) with **Previous**, **Next** / **Finish**, and **Skip** controls.
+  - Runs automatically once on first launch and can be replayed anytime.
+- **Background Model Filtering & Runtime Exclusion**:
+  - **Extract Models** probes provider models in the background with a short `"hi"` check and keeps only models that return real output with token counts.
+  - Models that fail at runtime (such as unpaid/$1-minimum or unauthorized models) are automatically excluded from future selection.
+- **Auto-Synced Provider Keys & Documentation**:
+  - API keys entered in **AI Providers** automatically sync to **API Keys**.
+  - Updated `README.md` with step-by-step usage dropdowns and a refreshed dark hero animation.
+
 ## v0.1.0
 
 Initial release of EXCO — Autonomous Engineering Intelligence Platform:

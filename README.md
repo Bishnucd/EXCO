@@ -1,14 +1,14 @@
 <div align="center">
 
-<img src="build-resources/banner-animated.svg" width="100%" alt="EXCO Banner" />
+<img src="build-resources/banner-animated.svg" width="100%" alt="EXCO" />
 
 <br/><br/>
 
-[![Release](https://img.shields.io/badge/Release-v0.1.0-00FF87?style=flat)](https://github.com/Bishnucd/EXCO/releases/latest) [![Electron](https://img.shields.io/badge/Electron-30.5-10B981?style=flat&logo=electron&logoColor=white)](.) [![React](https://img.shields.io/badge/React-18%20%2B%20Tailwind-34D399?style=flat&logo=react&logoColor=black)](.) [![License](https://img.shields.io/badge/License-MIT-047857?style=flat)](LICENSE)
+[![Release](https://img.shields.io/badge/Release-v0.2.1-00FF87?style=flat)](https://github.com/Bishnucd/EXCO/releases/latest) [![Electron](https://img.shields.io/badge/Electron-30.5-10B981?style=flat&logo=electron&logoColor=white)](.) [![React](https://img.shields.io/badge/React-18%20%2B%20Tailwind-34D399?style=flat&logo=react&logoColor=black)](.) [![License](https://img.shields.io/badge/License-MIT-047857?style=flat)](LICENSE)
 
 ### EXCO — Local-First AI Workspace, Voice & Engineering Desktop App
 
-[**Download Windows Installer (`EXCO-0.1.0-Setup.exe`)**](https://github.com/Bishnucd/EXCO/releases/latest)
+[**Download Windows Installer (`releases/latest`)**](https://github.com/Bishnucd/EXCO/releases/latest)
 
 </div>
 
@@ -19,89 +19,112 @@
 
 <br/>
 
-- **Dual Desktop Workspace**: Switch between **Chatbot Mode** (streaming AI chat & live voice) and **Work Mode** (project files, sandboxed agent & integrated terminal).
-- **Your Keys Only**: Connects directly to your own API keys (Gemini, OpenAI, Anthropic, Groq, Mistral, OpenRouter, Ollama, or custom endpoints)—no shared, proxy, or synthetic keys.
-- **Bundled Offline Voice**: Ships with **Kokoro-82M** ONNX (`10` curated voices: `5` Female, `5` Male) for local neural speech with zero cloud TTS limits.
-- **Private & Local-First**: Chats and voice caches stay on your device; API keys are encrypted in Windows Credential Manager.
+- **Unified AI Desktop App**: Chat, code with local project folders, and talk hands-free with offline voice in one place.
+- **Your Keys & Endpoints Only**: Connect your own API keys (Gemini, OpenAI, Anthropic, Groq, Mistral, OpenRouter) or local/custom `/v1` providers (Ollama, OVH, RunCrate)—no shared or proxy keys.
+- **Background Model Filtering & Auto-Failover**: Automatically removes unpaid or failing models in the background and switches to a working model if an error occurs.
+- **Private & Local-First**: Chats, workspaces, and **Kokoro-82M** offline voice caches stay on your device; API keys are encrypted in Windows Credential Manager.
 
 </details>
 
 ---
 
 <details>
-<summary><b>Key Features</b></summary>
+<summary><b>Step 1 — Start a New Chat</b></summary>
 
 <br/>
 
-- **Workflow Modes & 0–100 Model Overview**: Pick **Turbo**, **Standard**, or **Deep Thought**; EXCO selects the top-ranked Overview model for your workflow.
-- **Same-Model Cross-Key Failover**: On `429` or token limits, EXCO tries all your other keys for that **same model** before switching to the next-best model.
-- **Live Voice Chat (Kokoro-82M Offline)**:
-  - `10` ranked Kokoro-82M voices (`Heart` Grade A default) with Play/Stop previews and local disk caching (`%APPDATA%\EXCO\voice-cache\`).
-  - `3`-second silence threshold before transcribing, always-on barge-in interruption, and letter-by-letter speech-synced text reveal.
-- **Clean Workspace & Safe Delete**: Auto-organizes generated files (`config/`, `docs/`, `data/`, `assets/`) with multi-select checkboxes and Recycle Bin deletion.
-- **Skills, MCP & Themes**: `780+` built-in `SKILL.md` workflows, MCP server support, and `100` curated wallpapers.
+- Click **+ New Chat** in the left sidebar to open a fresh conversation.
+- Chat titles automatically name themselves from your first message or attached project folder.
+- Previous conversations stay saved in **Chat History** on your device so you can switch back anytime.
 
 </details>
 
 ---
 
 <details>
-<summary><b>Architecture Overview</b></summary>
+<summary><b>Step 2 — Add AI Providers & Extract Working Models</b></summary>
 
 <br/>
 
-```text
-Renderer UI (React 18 · Chatbot Mode · Work Mode · Live Voice Chat · Settings)
-   │  Typed contextBridge (window.exco)
-   ▼
-Main Process (Zod IPC · Keytar / AES-256-GCM Vault · SQLite WASM)
-   ├──▶ Model Router     — Turbo / Standard / Deep Thought + Same-Model Failover
-   ├──▶ Kokoro-82M TTS   — Bundled ONNX Runtime (10 Voices · Local Disk Cache)
-   ├──▶ Workspace & PTY  — Scoped Sandbox + Clean Organizer + xterm.js Shell
-   └──▶ Skills & Updates — 780+ Skills, MCP Tools, Background GitHub Updater
-```
+- Open **AI Providers** from the bottom-left sidebar.
+- Enable a built-in provider or click **+ Add Provider** to connect OpenRouter, Ollama, OVH, RunCrate, or any custom `/v1` endpoint.
+- Click **Extract Models** on a provider to probe its models in the background—EXCO keeps only the models that actually respond with output and hides unpaid or failing ones.
 
 </details>
 
 ---
 
 <details>
-<summary><b>API Keys & Supported Providers</b></summary>
+<summary><b>Step 3 — Add & Validate Your API Keys</b></summary>
 
 <br/>
 
-- Open **Sidebar → API Keys**, paste your key (or set an Ollama/Custom URL), and keep **Fallback** enabled for cross-key failover.
-
-| Provider | Key / Endpoint Input | Where to Get Keys |
-| :--- | :--- | :--- |
-| **Google Gemini** | `AIza...` key | [aistudio.google.com](https://aistudio.google.com/) |
-| **OpenAI** | `sk-...` key | [platform.openai.com/api-keys](https://platform.openai.com/api-keys) |
-| **Anthropic** | `sk-ant-...` key | [console.anthropic.com](https://console.anthropic.com/) |
-| **Groq Cloud** | `gsk_...` key | [console.groq.com](https://console.groq.com/) |
-| **Mistral AI** | Mistral API key | [console.mistral.ai](https://console.mistral.ai/) |
-| **OpenRouter** | `sk-or-...` key | [openrouter.ai/keys](https://openrouter.ai/keys) |
-| **Ollama (Local)** | `http://localhost:11434` | [ollama.com](https://ollama.com/) |
-| **Custom Gateway** | Base URL + optional key | Any OpenAI-compatible server |
+- Open **API Keys** from the bottom-left sidebar (keys entered inside **AI Providers** also sync here automatically).
+- Paste one or more keys per provider, or click **Validate All** to verify every stored key at once.
+- Keep **Fallback** enabled if you want EXCO to try your other keys automatically when a key hits rate limits.
 
 </details>
 
 ---
 
 <details>
-<summary><b>Quick Start (Install or Build Locally)</b></summary>
+<summary><b>Step 4 — Pick a Model or Let Auto-Failover Handle It</b></summary>
 
 <br/>
 
-- **Windows Installer**: Download and run [`EXCO-0.1.0-Setup.exe`](https://github.com/Bishnucd/EXCO/releases/latest).
-- **Build from Source** *(Node.js 18+, npm 9+)*:
+- In the bottom chat bar, click the **Model Selector** to choose a specific model or leave **Auto** enabled.
+- Pick a workflow speed (**Turbo**, **Standard**, or **Deep Thought**) to match your task.
+- If a model fails mid-run (rate limit, minimum credit error, or server error), EXCO excludes that model in the background and switches to a working model automatically.
 
-```bash
-git clone https://github.com/Bishnucd/EXCO.git
-cd EXCO
-npm install
-npm run dev    # Run locally with hot reload
-npm run dist   # Build dist/electron/EXCO-0.1.0-Setup.exe
-```
+</details>
+
+---
+
+<details>
+<summary><b>Step 5 — Attach a Project Folder (Work Mode)</b></summary>
+
+<br/>
+
+- Click **Select Folder** next to the chat composer to attach any local folder.
+- EXCO switches into workspace view, showing your project's file tree in the sidebar.
+- The agent can read files, make edits, and run terminal commands scoped to your selected folder.
+
+</details>
+
+---
+
+<details>
+<summary><b>Step 6 — Enable AI Skills & MCP Servers</b></summary>
+
+<br/>
+
+- Open **AI Skills** in the sidebar to browse **800+** built-in workflows (including the **Popular** category) or add your own `SKILL.md` workflows.
+- Open **MCP Servers** to connect external tools and data sources to the agent.
+
+</details>
+
+---
+
+<details>
+<summary><b>Step 7 — Talk Hands-Free with Live Voice Chat</b></summary>
+
+<br/>
+
+- Click the **Live Voice** button in the chat bar to start a real-time voice conversation.
+- Powered by bundled offline **Kokoro-82M** neural voices (`10` voices, zero cloud TTS limits), with barge-in interruption and a `3`-second silence threshold.
+- When you end a voice session, the conversation transcript is saved directly into your chat.
+
+</details>
+
+---
+
+<details>
+<summary><b>Step 8 — Send Prompts & Replay the Guided Tour Anytime</b></summary>
+
+<br/>
+
+- Type your prompt or attach files in the composer and press **Enter** to send.
+- First-time users get an interactive 9-step spotlight tour on launch; you can replay it anytime from the top bar.
 
 </details>
 
