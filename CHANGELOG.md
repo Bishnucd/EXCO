@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.2.1
+## v0.2.4
 
 - **9-Step First-Time Onboarding Tour**:
   - Interactive spotlight tour that dims the rest of the interface and highlights each core control (`New Chat`, `AI Providers`, `API Keys`, `AI Skills`, `Select Folder`, `Model Selector`, `Live Voice`, and the composer) with **Previous**, **Next** / **Finish**, and **Skip** controls.
