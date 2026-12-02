@@ -72,6 +72,7 @@ import {
   getApiKeys,
   getApiKey,
   deleteApiKey,
+  updateApiKey,
   updateApiKeyValidation,
   createProvider,
   getProviders,
@@ -2909,6 +2910,45 @@ export function registerApiKeyHandlers(): void {
     return sanitizeApiKeyForIpc(entry);
   });
 
+  ipcMain.handle('keys:update', async (_event, input: { id: string; keyName?: string; key?: string; providerId?: string }) => {
+    invalidateCandidatePoolCache();
+    const existing = getApiKey(input?.id);
+    if (!existing) throw new Error('API key not found');
+
+    const nextKeyName = (input.keyName ?? existing.keyName).trim() || existing.keyName;
+    let secretToUse = input.key?.trim() || '';
+    if (!secretToUse) {
+      secretToUse = (await getStoredApiKey(existing.providerId, existing.keyName)) || '';
+      if (!secretToUse && existing.encryptedKey && !existing.encryptedKey.startsWith('encrypted:')) {
+        try {
+          secretToUse = await decrypt(existing.encryptedKey);
+        } catch {}
+      }
+    }
+
+    let nextProviderId = input.providerId || existing.providerId;
+    let nextEncryptedKey = existing.encryptedKey;
+
+    if (secretToUse) {
+      const { profile } = await ensureProviderForKey(secretToUse, input.providerId || existing.providerId, nextKeyName, true);
+      nextProviderId = profile.providerId;
+      await storeApiKey(nextProviderId, nextKeyName, secretToUse);
+      if (nextKeyName !== existing.keyName || nextProviderId !== existing.providerId) {
+        void deleteStoredApiKey(existing.providerId, existing.keyName).catch(() => false);
+      }
+      nextEncryptedKey = await encrypt(secretToUse);
+    }
+
+    const updated = updateApiKey(existing.id, {
+      keyName: nextKeyName,
+      providerId: nextProviderId,
+      encryptedKey: nextEncryptedKey,
+    });
+    ttsKeyCooldownUntil.clear();
+    collectAllModelCandidates(getApiKeys(), resolveKeySecretForRouter).catch(() => {});
+    return updated ? sanitizeApiKeyForIpc(updated) : null;
+  });
+
   ipcMain.handle(IPC_CHANNELS.KEYS_DELETE, async (_event, id) => {
     invalidateCandidatePoolCache();
     const entry = getApiKey(id);
@@ -2988,16 +3028,21 @@ export function registerApiKeyHandlers(): void {
           valid = resp.ok;
           if (!valid) errorMsg = `ElevenLabs API rejected key (Status ${resp.status})`;
         } else {
-          const configured = providerManager.getProviderForKeyProfile(resolvedType, key);
+          const configured = providerManager.getProviderForKeyProfile(resolvedType, key, entry.keyName);
           const rawBase = profile.baseUrl || configured?.getProvider().config?.baseUrl || '';
           if (!rawBase) {
             valid = true;
           } else {
             const clean = rawBase.trim().replace(/\/+$/, '');
             const modelsUrl = clean.endsWith('/v1') ? `${clean}/models` : `${clean}/v1/models`;
-            const resp = await fetch(modelsUrl, {
+            let resp = await fetch(modelsUrl, {
               headers: { Authorization: `Bearer ${key}` },
             });
+            if (resp.status === 401 && resolvedType === 'custom') {
+              resp = await fetch(modelsUrl, {
+                headers: { 'x-api-key': key },
+              });
+            }
             valid = resp.ok;
             if (!valid) errorMsg = `Endpoint rejected key (Status ${resp.status})`;
           }

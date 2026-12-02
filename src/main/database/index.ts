@@ -694,6 +694,27 @@ export function updateApiKeyValidation(id: string, isValid: boolean): void {
   database.prepare(`UPDATE ${DB_TABLES.API_KEYS} SET is_valid = ?, last_validated = ? WHERE id = ?`).run(isValid ? 1 : 0, now(), id);
 }
 
+export function updateApiKey(
+  id: string,
+  updates: { keyName?: string; providerId?: string; encryptedKey?: string }
+): ApiKeyEntry | null {
+  const database = getDatabase();
+  const existing = getApiKey(id);
+  if (!existing) return null;
+
+  const nextKeyName = updates.keyName !== undefined ? updates.keyName : existing.keyName;
+  const nextProviderId = updates.providerId !== undefined ? updates.providerId : existing.providerId;
+  const nextEncryptedKey = updates.encryptedKey !== undefined ? updates.encryptedKey : existing.encryptedKey;
+
+  database
+    .prepare(
+      `UPDATE ${DB_TABLES.API_KEYS} SET key_name = ?, provider_id = ?, encrypted_key = ? WHERE id = ?`
+    )
+    .run(nextKeyName, nextProviderId, nextEncryptedKey, id);
+
+  return getApiKey(id);
+}
+
 function mapApiKeyRow(row: any): ApiKeyEntry {
   return {
     id: row.id,

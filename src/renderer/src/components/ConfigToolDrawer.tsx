@@ -229,12 +229,15 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
   const [mcpServers, setMcpServers] = useState<MCPServerConfig[]>([]);
   const [loading, setLoading] = useState(false);
 
-  const [showApiKeyModal, setShowApiKeyModal] = useState<{ keyName: string } | null>(null);
+  const [showApiKeyModal, setShowApiKeyModal] = useState<{ id?: string; keyName: string; providerId?: string } | null>(null);
   const [apiKeyError, setApiKeyError] = useState<string | null>(null);
   const [newApiKey, setNewApiKey] = useState('');
   const [showKeyPassword, setShowKeyPassword] = useState(false);
+  const [validatingAllKeys, setValidatingAllKeys] = useState(false);
+  const [validateAllProgress, setValidateAllProgress] = useState<{ done: number; total: number } | null>(null);
 
   const [showAddProviderModal, setShowAddProviderModal] = useState(false);
+  const [editingProviderId, setEditingProviderId] = useState<string | null>(null);
   const [providerError, setProviderError] = useState<string | null>(null);
   const [testingProviderId, setTestingProviderId] = useState<string | null>(null);
   const [providerForm, setProviderForm] = useState({
@@ -242,6 +245,7 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
     type: 'custom' as 'custom' | 'openrouter' | 'ollama',
     baseUrl: '',
     apiKey: '',
+    modelsText: '',
   });
 
   const [plugins, setPlugins] = useState<typeof DEFAULT_PLUGINS>(() => {
@@ -573,7 +577,7 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
     }
   };
 
-  const handleAddProvider = async () => {
+  const handleSaveProvider = async () => {
     if (!providerForm.name.trim()) return;
     setLoading(true);
     setProviderError(null);
@@ -589,49 +593,110 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
           : `https://${normalizedUrl}`;
       }
 
-      await window.exco.providers.create({
-        name: providerForm.name.trim(),
-        type: providerForm.type as any,
-        config: { baseUrl: normalizedUrl || undefined, apiKey: providerForm.apiKey || undefined },
-        models: [],
-        enabled: true,
-      });
+      const parsedModels = providerForm.modelsText
+        .split(/[\n,]+/)
+        .map(s => s.trim())
+        .filter(Boolean)
+        .map(id => ({
+          id,
+          name: id,
+          providerId: editingProviderId || providerForm.type,
+          contextWindow: 128000,
+          maxOutputTokens: 8192,
+          supportsVision: false,
+          supportsTools: true,
+          supportsStreaming: true,
+          supportsReasoning: false,
+          capabilities: {
+            chat: true,
+            completion: true,
+            embedding: false,
+            imageGeneration: false,
+            audioTranscription: false,
+          },
+        }));
+
+      if (editingProviderId) {
+        const existing = providers.find(p => p.id === editingProviderId);
+        const nextConfig: Record<string, any> = {
+          ...(existing?.config || {}),
+          baseUrl: normalizedUrl || undefined,
+        };
+        if (providerForm.apiKey.trim()) {
+          nextConfig.apiKey = providerForm.apiKey.trim();
+        }
+        await window.exco.providers.update({
+          id: editingProviderId,
+          updates: {
+            name: providerForm.name.trim(),
+            type: providerForm.type as any,
+            config: nextConfig,
+            ...(providerForm.modelsText.trim() ? { models: parsedModels } : {}),
+          },
+        });
+        showNotice('success', `Updated provider "${providerForm.name.trim()}".`);
+      } else {
+        await window.exco.providers.create({
+          name: providerForm.name.trim(),
+          type: providerForm.type as any,
+          config: { baseUrl: normalizedUrl || undefined, apiKey: providerForm.apiKey || undefined },
+          models: parsedModels,
+          enabled: true,
+        });
+        showNotice('success', `Added provider "${providerForm.name.trim()}".`);
+      }
       await loadProviders();
+      window.dispatchEvent(new CustomEvent('exco:keys-updated'));
       setShowAddProviderModal(false);
-      setProviderForm({ name: '', type: 'custom', baseUrl: '', apiKey: '' });
+      setEditingProviderId(null);
+      setProviderForm({ name: '', type: 'custom', baseUrl: '', apiKey: '', modelsText: '' });
     } catch (err) {
-      console.error('Failed to add provider:', err);
+      console.error('Failed to save provider:', err);
       setProviderError(err instanceof Error ? err.message : 'Failed to save provider');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleAddApiKey = async () => {
-    if (!showApiKeyModal || !newApiKey.trim()) return;
+  const handleSaveApiKey = async () => {
+    if (!showApiKeyModal) return;
+    if (!showApiKeyModal.id && !newApiKey.trim()) return;
 
     setLoading(true);
     setApiKeyError(null);
     try {
       const rawSecret = newApiKey.trim();
-      const profile = resolveApiKeyProfile(rawSecret);
-      const created = await window.exco.keys.create({
-        keyName: showApiKeyModal.keyName?.trim() || 'Default Key',
-        key: rawSecret,
-      });
-      await Promise.all([loadApiKeys(), loadProviders()]);
-      window.dispatchEvent(new CustomEvent('exco:keys-updated', {
-        detail: { keyId: created?.id, providerId: created?.providerId },
-      }));
-      const endpointNote = profile.baseUrl ? ` · Auto-configured ${profile.displayName} (${profile.baseUrl})` : ` — detected ${getProviderDisplayName(created?.providerId)}`;
-      showNotice(
-        'success',
-        `Saved "${created?.keyName || showApiKeyModal.keyName?.trim() || 'Default Key'}"${endpointNote}.`
-      );
+      if (showApiKeyModal.id) {
+        const updated = await window.exco.keys.update({
+          id: showApiKeyModal.id,
+          keyName: showApiKeyModal.keyName?.trim() || 'Default Key',
+          ...(rawSecret ? { key: rawSecret } : {}),
+        });
+        await Promise.all([loadApiKeys(), loadProviders()]);
+        window.dispatchEvent(new CustomEvent('exco:keys-updated', {
+          detail: { keyId: updated?.id || showApiKeyModal.id, providerId: updated?.providerId },
+        }));
+        showNotice('success', `Updated API key "${updated?.keyName || showApiKeyModal.keyName}".`);
+      } else {
+        const profile = resolveApiKeyProfile(rawSecret);
+        const created = await window.exco.keys.create({
+          keyName: showApiKeyModal.keyName?.trim() || 'Default Key',
+          key: rawSecret,
+        });
+        await Promise.all([loadApiKeys(), loadProviders()]);
+        window.dispatchEvent(new CustomEvent('exco:keys-updated', {
+          detail: { keyId: created?.id, providerId: created?.providerId },
+        }));
+        const endpointNote = profile.baseUrl ? ` · Auto-configured ${profile.displayName} (${profile.baseUrl})` : ` — detected ${getProviderDisplayName(created?.providerId)}`;
+        showNotice(
+          'success',
+          `Saved "${created?.keyName || showApiKeyModal.keyName?.trim() || 'Default Key'}"${endpointNote}.`
+        );
+      }
       setShowApiKeyModal(null);
       setNewApiKey('');
     } catch (error) {
-      console.error('Failed to add API key:', error);
+      console.error('Failed to save API key:', error);
       setApiKeyError(error instanceof Error ? error.message : 'Failed to save API key');
     } finally {
       setLoading(false);
@@ -730,6 +795,53 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
       }));
     } finally {
       setValidatingKey(null);
+    }
+  };
+
+  const handleValidateAllApiKeys = async () => {
+    if (validatingAllKeys || apiKeys.length === 0) return;
+    setValidatingAllKeys(true);
+    setValidateAllProgress({ done: 0, total: apiKeys.length });
+    let validCount = 0;
+    let invalidCount = 0;
+    try {
+      for (let i = 0; i < apiKeys.length; i++) {
+        const k = apiKeys[i];
+        setValidatingKey(k.id);
+        try {
+          const result = await window.exco.keys.validate(k.id);
+          const valid = Boolean(result?.valid);
+          if (valid) validCount += 1;
+          else invalidCount += 1;
+          setKeyValidationResults(prev => ({
+            ...prev,
+            [k.id]: {
+              valid,
+              message: valid ? 'Valid key' : result?.error || 'Invalid or unauthorized key',
+            },
+          }));
+        } catch (error) {
+          invalidCount += 1;
+          setKeyValidationResults(prev => ({
+            ...prev,
+            [k.id]: {
+              valid: false,
+              message: error instanceof Error ? error.message : 'Validation check failed',
+            },
+          }));
+        }
+        setValidateAllProgress({ done: i + 1, total: apiKeys.length });
+      }
+      await loadApiKeys();
+      window.dispatchEvent(new CustomEvent('exco:keys-updated'));
+      showNotice(
+        invalidCount === 0 ? 'success' : 'error',
+        `Validated ${apiKeys.length} keys: ${validCount} valid, ${invalidCount} invalid.`
+      );
+    } finally {
+      setValidatingKey(null);
+      setValidatingAllKeys(false);
+      setValidateAllProgress(null);
     }
   };
 
@@ -1914,6 +2026,8 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
         <h3 className="text-sm font-semibold text-[rgb(var(--color-foreground))]">AI Providers</h3>
         <button
           onClick={() => {
+            setEditingProviderId(null);
+            setProviderForm({ name: '', type: 'custom', baseUrl: '', apiKey: '', modelsText: '' });
             setProviderError(null);
             setShowAddProviderModal(true);
           }}
@@ -2008,6 +2122,26 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
                       )} />
                   </label>
                   <button
+                    type="button"
+                    onClick={() => {
+                      setEditingProviderId(provider.id);
+                      setProviderError(null);
+                      setProviderForm({
+                        name: provider.name || '',
+                        type: (provider.type === 'openrouter' || provider.type === 'ollama' ? provider.type : 'custom'),
+                        baseUrl: provider.config?.baseUrl || '',
+                        apiKey: '',
+                        modelsText: Array.isArray(provider.models) ? provider.models.map((m: any) => m.id).join('\n') : '',
+                      });
+                      setShowAddProviderModal(true);
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium border border-[rgb(var(--color-border))] rounded text-[rgb(var(--color-foreground))] hover:bg-[rgb(var(--color-surface-hover))] whitespace-nowrap flex-shrink-0"
+                    title="Edit provider & models"
+                  >
+                    <Edit2 className="w-3.5 h-3.5 flex-shrink-0" />
+                    <span>Edit</span>
+                  </button>
+                  <button
                     onClick={async () => {
                       if (!requestInlineConfirm(`provider:${provider.id}`)) return;
                       await window.exco.providers.delete(provider.id);
@@ -2032,9 +2166,11 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
       )}
 
       {showAddProviderModal && (
-        <div className="modal-overlay" onClick={() => setShowAddProviderModal(false)}>
-          <div className="modal-content p-6 w-96" onClick={e => e.stopPropagation()}>
-            <h3 className="text-lg font-semibold mb-4 text-[rgb(var(--color-foreground))]">Add AI Provider</h3>
+        <div className="modal-overlay" onClick={() => { setShowAddProviderModal(false); setEditingProviderId(null); }}>
+          <div className="modal-content p-6 w-full max-w-md max-h-[88vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+            <h3 className="text-lg font-semibold mb-4 text-[rgb(var(--color-foreground))]">
+              {editingProviderId ? 'Edit AI Provider & Models' : 'Add AI Provider'}
+            </h3>
             <div className="space-y-4">
               <div>
                 <label className="block text-sm font-medium mb-1">Provider Name</label>
@@ -2093,6 +2229,28 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
                     : 'Paste the base endpoint URL from your API service documentation.'}
                 </p>
               </div>
+              <div>
+                <label className="block text-sm font-medium mb-1">
+                  API Key {editingProviderId && <span className="text-xs text-[rgb(var(--color-foreground-muted))]">(leave blank to keep existing)</span>}
+                </label>
+                <input
+                  type="password"
+                  value={providerForm.apiKey}
+                  onChange={e => setProviderForm({ ...providerForm, apiKey: e.target.value })}
+                  placeholder={editingProviderId ? '•••••••• (unchanged)' : 'Optional provider API key'}
+                  className="w-full text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium mb-1">Models (one per line or comma-separated)</label>
+                <textarea
+                  value={providerForm.modelsText}
+                  onChange={e => setProviderForm({ ...providerForm, modelsText: e.target.value })}
+                  placeholder="e.g. gpt-4o, claude-3-5-sonnet, qwen3:latest"
+                  rows={3}
+                  className="w-full text-xs font-mono"
+                />
+              </div>
               {providerError && (
                 <p className="text-xs text-[rgb(var(--color-error))]">{providerError}</p>
               )}
@@ -2102,6 +2260,7 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
                 type="button"
                 onClick={() => {
                   setShowAddProviderModal(false);
+                  setEditingProviderId(null);
                   setProviderError(null);
                 }}
                 className="px-4 py-2 text-sm text-[rgb(var(--color-foreground-muted))] hover:text-[rgb(var(--color-foreground))]"
@@ -2110,11 +2269,11 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
               </button>
               <button
                 type="button"
-                onClick={handleAddProvider}
+                onClick={handleSaveProvider}
                 disabled={loading || !providerForm.name.trim()}
                 className="px-4 py-2 text-sm bg-[rgb(var(--color-primary))] text-white rounded-lg hover:bg-[rgb(var(--color-primary-hover))] disabled:opacity-50"
               >
-                {loading ? 'Adding...' : 'Save Provider'}
+                {loading ? 'Saving...' : editingProviderId ? 'Save Changes' : 'Add Provider'}
               </button>
             </div>
           </div>
@@ -2185,8 +2344,21 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
           </div>
         )}
         <button
+          type="button"
+          onClick={() => {
+            setApiKeyError(null);
+            setNewApiKey('');
+            setShowApiKeyModal({ id: key.id, keyName: key.keyName, providerId: key.providerId });
+          }}
+          className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium border border-[rgb(var(--color-border))] rounded text-[rgb(var(--color-foreground))] hover:bg-[rgb(var(--color-surface-hover))] whitespace-nowrap flex-shrink-0"
+          title="Edit API key"
+        >
+          <Edit2 className="w-3.5 h-3.5 flex-shrink-0" />
+          <span>Edit</span>
+        </button>
+        <button
           onClick={() => handleValidateApiKey(key.id)}
-          disabled={validatingKey === key.id}
+          disabled={validatingKey === key.id || validatingAllKeys}
           className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-sm border border-[rgb(var(--color-border))] rounded text-[rgb(var(--color-foreground))] hover:bg-[rgb(var(--color-surface-hover))] disabled:opacity-50 whitespace-nowrap flex-shrink-0"
         >
           {validatingKey === key.id ? (
@@ -2235,7 +2407,23 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
               text="Adding a key automatically detects its AI service and pre-fills extra provider metadata (including Base URL for NVIDIA NIM, Groq, OpenRouter, FreeLLMAPI, xAI, Cerebras, Together, Fireworks, and Hugging Face)."
             />
           </div>
-          <div className="flex items-center gap-2 flex-shrink-0">
+          <div className="flex items-center gap-2 flex-wrap flex-shrink-0">
+            {apiKeys.length > 0 && (
+              <button
+                type="button"
+                onClick={handleValidateAllApiKeys}
+                disabled={validatingAllKeys}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[rgb(var(--color-border))] bg-[rgb(var(--color-surface))] text-[rgb(var(--color-foreground))] hover:bg-[rgb(var(--color-surface-hover))] disabled:opacity-50 whitespace-nowrap"
+                title="Validate all saved API keys at once"
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>
+                  {validatingAllKeys && validateAllProgress
+                    ? `Validating (${validateAllProgress.done}/${validateAllProgress.total})...`
+                    : 'Validate All'}
+                </span>
+              </button>
+            )}
             {invalidKeyCount > 0 && (
               <button
                 type="button"
@@ -2313,7 +2501,7 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
         {showApiKeyModal && (
           <div className="modal-overlay" onClick={() => { setShowApiKeyModal(null); setApiKeyError(null); }}>
             <div className="modal-content p-6 w-96" onClick={e => e.stopPropagation()}>
-              <h3 className="text-lg font-semibold mb-4">Add API Key</h3>
+              <h3 className="text-lg font-semibold mb-4">{showApiKeyModal.id ? 'Edit API Key' : 'Add API Key'}</h3>
               <div className="space-y-4">
                 <div>
                   <label className="block text-sm font-medium mb-1">Key Name</label>
@@ -2327,13 +2515,15 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium mb-1">API Key</label>
+                  <label className="block text-sm font-medium mb-1">
+                    API Key {showApiKeyModal.id && <span className="text-xs text-[rgb(var(--color-foreground-muted))]">(leave blank to keep existing)</span>}
+                  </label>
                   <div className="relative">
                     <input
                       type={showKeyPassword ? 'text' : 'password'}
                       value={newApiKey}
                       onChange={e => setNewApiKey(e.target.value)}
-                      placeholder="Paste your API key"
+                      placeholder={showApiKeyModal.id ? '•••••••• (unchanged)' : 'Paste your API key'}
                       className="w-full pr-10 font-mono text-sm"
                     />
                     <button
@@ -2375,11 +2565,11 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
                 </button>
                 <button
                   type="button"
-                  onClick={handleAddApiKey}
-                  disabled={loading || !newApiKey.trim()}
+                  onClick={handleSaveApiKey}
+                  disabled={loading || (!showApiKeyModal.id && !newApiKey.trim())}
                   className="px-4 py-2 text-sm bg-[rgb(var(--color-primary))] text-white rounded-lg hover:bg-[rgb(var(--color-primary-hover))] disabled:opacity-50"
                 >
-                  {loading ? 'Saving...' : 'Add Key'}
+                  {loading ? 'Saving...' : showApiKeyModal.id ? 'Save Changes' : 'Add Key'}
                 </button>
               </div>
             </div>
@@ -2491,10 +2681,11 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
                     <button
                       type="button"
                       onClick={() => openEditMcpModal(server)}
-                      className="p-2 text-[rgb(var(--color-foreground-muted))] hover:text-[rgb(var(--color-foreground))] hover:bg-[rgb(var(--color-surface-hover))] rounded"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium border border-[rgb(var(--color-border))] text-[rgb(var(--color-foreground))] hover:bg-[rgb(var(--color-surface-hover))] rounded whitespace-nowrap flex-shrink-0"
                       title="Edit MCP Server"
                     >
-                      <Edit2 className="w-4 h-4" />
+                      <Edit2 className="w-3.5 h-3.5 flex-shrink-0" />
+                      <span>Edit</span>
                     </button>
                     <label className="relative inline-flex items-center cursor-pointer">
                       <input
@@ -3027,16 +3218,15 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
       </div>
 
       <div className="flex items-center gap-2 flex-shrink-0">
-        {!plugin.builtIn && (
-          <button
-            type="button"
-            onClick={() => openEditPluginModal(plugin)}
-            className="p-2 text-[rgb(var(--color-foreground-muted))] hover:text-[rgb(var(--color-foreground))] hover:bg-[rgb(var(--color-surface-hover))] rounded"
-            title="Edit plugin"
-          >
-            <Edit2 className="w-4 h-4" />
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={() => openEditPluginModal(plugin)}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium border border-[rgb(var(--color-border))] text-[rgb(var(--color-foreground))] hover:bg-[rgb(var(--color-surface-hover))] rounded whitespace-nowrap flex-shrink-0"
+          title="Edit plugin"
+        >
+          <Edit2 className="w-3.5 h-3.5 flex-shrink-0" />
+          <span>Edit</span>
+        </button>
         <label className="relative inline-flex items-center cursor-pointer flex-shrink-0">
           <input
             type="checkbox"

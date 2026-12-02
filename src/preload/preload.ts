@@ -167,6 +167,7 @@ const providersApi = {
 const keysApi = {
   list: createInvoke<void, ApiKeyEntry[]>('keys:list'),
   create: createInvoke<{ providerId?: string; keyName: string; key: string }, ApiKeyEntry>('keys:create'),
+  update: createInvoke<{ id: string; keyName?: string; key?: string; providerId?: string }, ApiKeyEntry | null>('keys:update'),
   delete: createInvoke<string, void>('keys:delete'),
   validate: createInvoke<string, { valid: boolean; error?: string }>('keys:validate'),
 };
