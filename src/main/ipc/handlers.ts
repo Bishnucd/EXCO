@@ -722,6 +722,92 @@ export function registerAppHandlers(): void {
     await shell.openExternal(clean);
     return true;
   });
+
+  const clearAllLocalData = async (): Promise<void> => {
+    try {
+      const keys = getApiKeys();
+      for (const k of keys) {
+        await deleteStoredApiKey(k.providerId, k.keyName).catch(() => {});
+      }
+    } catch {}
+
+    try {
+      const db = getDatabase();
+      const tables = db
+        .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`)
+        .all() as Array<{ name: string }>;
+      for (const t of tables) {
+        try {
+          db.prepare(`DELETE FROM "${t.name.replace(/"/g, '""')}"`).run();
+        } catch {}
+      }
+    } catch {}
+
+    clearKeyPaidAccessCache();
+    invalidateCandidatePoolCache();
+    activeVoiceStickyModels.clear();
+    sttEngineCooldownUntil.clear();
+
+    try {
+      const userDataDir = app.getPath('userData');
+      const voiceCache = path.join(userDataDir, 'voice-cache');
+      await fs.rm(voiceCache, { recursive: true, force: true }).catch(() => {});
+      const configJson = path.join(userDataDir, 'config.json');
+      await fs.rm(configJson, { force: true }).catch(() => {});
+    } catch {}
+
+    try {
+      for (const win of BrowserWindow.getAllWindows()) {
+        await win.webContents.session.clearStorageData();
+      }
+    } catch {}
+  };
+
+  ipcMain.handle('app:clear-data', async () => {
+    await clearAllLocalData();
+    return { success: true };
+  });
+
+  ipcMain.handle('app:uninstall', async (_event, input?: { deleteData?: boolean }) => {
+    if (process.platform !== 'win32') {
+      return { success: false, error: 'In-app uninstall is currently supported on Windows.' };
+    }
+    const exeDir = path.dirname(app.getPath('exe'));
+    let uninstallerPath: string | null = null;
+    try {
+      const entries = await fs.readdir(exeDir);
+      const match = entries.find((name: string) => /^Uninstall.*\.exe$/i.test(name));
+      if (match) uninstallerPath = path.join(exeDir, match);
+    } catch {}
+
+    let uninstallerExists = false;
+    if (uninstallerPath) {
+      try {
+        await fs.stat(uninstallerPath);
+        uninstallerExists = true;
+      } catch {}
+    }
+
+    if (!uninstallerPath || !uninstallerExists) {
+      return {
+        success: false,
+        error: 'Windows uninstaller was not found (only available in the installed EXCO app).',
+      };
+    }
+
+    if (input?.deleteData) {
+      await clearAllLocalData();
+    }
+
+    const { spawn } = await import('child_process');
+    const child = spawn(uninstallerPath, [], {
+      detached: true,
+      stdio: 'ignore',
+    });
+    child.unref();
+    setTimeout(() => app.quit(), 250);
+    return { success: true };
+  });
 }
 
 // ============================================================================
@@ -2943,10 +3029,14 @@ export function registerProviderHandlers(): void {
       const batches = allKeys.length > 0
         ? await Promise.all(allKeys.map(k => loadModelsForKey(k).catch(() => [])))
         : [];
+      const keyedNames = new Set(allKeys.map(k => k.keyName.trim().toLowerCase()));
+      const keyedTypes = new Set(allKeys.map(k => k.providerId));
       const keylessProvs = getProviders().filter(
         p =>
           p.enabled !== false &&
           !p.config?.apiKey &&
+          !keyedNames.has((p.name || '').trim().toLowerCase()) &&
+          !(p.type !== 'custom' && keyedTypes.has(p.type)) &&
           (p.type === 'ollama' || (p.type === 'custom' && Boolean(p.config?.baseUrl)))
       );
       const keylessBatches = await Promise.all(
@@ -2958,18 +3048,22 @@ export function registerProviderHandlers(): void {
             if (!inst) return [];
             inst.updateConfig({ apiKey: '', baseUrl });
             let models: any[] = [];
-            try {
-              models = await Promise.race<any[]>([
-                inst.listModels(),
-                new Promise<any[]>(resolve => setTimeout(() => resolve([]), 5000)),
-              ]);
-            } catch {
-              models = [];
-            }
-            if (models.length === 0 && prov.models?.length) {
+            if ((prov.config as any)?.testedAt && Array.isArray(prov.models)) {
               models = prov.models;
-            } else if (models.length > 0) {
-              updateProvider(prov.id, { models });
+            } else {
+              try {
+                models = await Promise.race<any[]>([
+                  inst.listModels(),
+                  new Promise<any[]>(resolve => setTimeout(() => resolve([]), 5000)),
+                ]);
+              } catch {
+                models = [];
+              }
+              if (models.length === 0 && prov.models?.length) {
+                models = prov.models;
+              } else if (models.length > 0) {
+                updateProvider(prov.id, { models });
+              }
             }
             return models
               .map(m => {
@@ -3035,8 +3129,9 @@ export function registerProviderHandlers(): void {
 
     if (!instance) return dbProvider?.models || [];
     try {
-      const models = await instance.listModels();
-      if (dbProvider && Array.isArray(models) && models.length > 0 && (!dbProvider.models || dbProvider.models.length === 0)) {
+      const hasExtractedModels = Boolean((dbProvider?.config as any)?.testedAt && Array.isArray(dbProvider?.models));
+      const models = hasExtractedModels ? dbProvider!.models! : await instance.listModels();
+      if (!hasExtractedModels && dbProvider && Array.isArray(models) && models.length > 0 && (!dbProvider.models || dbProvider.models.length === 0)) {
         updateProvider(dbProvider.id, { models });
       }
       return models.map(m => {

@@ -727,8 +727,8 @@ export async function collectAllModelCandidates(
         const dbProv = findMatchingDbProvider(dbProviders, entry, profile);
 
         let rawModels: any[] = [];
-        if (dbProv?.models && dbProv.models.length > 0) {
-          rawModels = dbProv.models;
+        if (((dbProv?.config as any)?.testedAt && Array.isArray(dbProv?.models)) || (dbProv?.models && dbProv.models.length > 0)) {
+          rawModels = dbProv!.models!;
         } else {
           const isFreeLlm = secret.trim().startsWith('freellma');
           if (!isFreeLlm && (profile.baseUrl || resolvedProviderId !== 'custom')) {
@@ -834,8 +834,9 @@ export async function collectAllModelCandidates(
         const baseUrl = (prov.config?.baseUrl || (prov.type === 'ollama' ? 'http://localhost:11434' : '')).trim();
         if (!baseUrl) return;
 
-        let rawModels: any[] = Array.isArray(prov.models) && prov.models.length > 0 ? prov.models : [];
-        if (rawModels.length === 0) {
+        const hasTestedKeyless = Boolean((prov.config as any)?.testedAt && Array.isArray(prov.models));
+        let rawModels: any[] = hasTestedKeyless || (Array.isArray(prov.models) && prov.models.length > 0) ? (prov.models || []) : [];
+        if (!hasTestedKeyless && rawModels.length === 0) {
           try {
             const inst = providerManager.getProvider(prov.id) || providerManager.getProviderForKeyProfile(prov.type, '', prov.name);
             if (inst) {

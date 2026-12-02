@@ -48,6 +48,8 @@ const appApi = {
   getVersion: createInvoke<void, { version: string; platform: string }>('app:ready'),
   quit: createInvoke<void, void>('app:quit'),
   openExternal: createInvoke<string, boolean>('app:open-external'),
+  clearData: createInvoke<void, { success: boolean; error?: string }>('app:clear-data'),
+  uninstall: createInvoke<{ deleteData?: boolean }, { success: boolean; error?: string }>('app:uninstall'),
 };
 
 // ============================================================================

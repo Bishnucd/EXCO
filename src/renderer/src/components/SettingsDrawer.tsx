@@ -19,6 +19,8 @@ import {
   RefreshCw,
   Sparkles,
   Trophy,
+  Trash2,
+  AlertTriangle,
 } from 'lucide-react';
 import { cn, rankVoicesByOverview, type VoiceBenchmarkInput } from '@shared/utils';
 import { useSettingsStore } from '../stores/settingsStore';
@@ -177,6 +179,10 @@ export function SettingsDrawer({ onClose, initialTab }: SettingsDrawerProps) {
     }, 3500);
   };
 
+  const [confirmClearData, setConfirmClearData] = useState(false);
+  const [showUninstallOptions, setShowUninstallOptions] = useState(false);
+  const [busyAppAction, setBusyAppAction] = useState(false);
+
   const handleSettingChange = async (key: keyof Settings, value: any) => {
     await updateSettings({ [key]: value });
   };
@@ -258,6 +264,144 @@ export function SettingsDrawer({ onClose, initialTab }: SettingsDrawerProps) {
             />
           </label>
         ))}
+      </section>
+
+      {/* Data & Uninstall */}
+      <section className="rounded-xl border border-red-500/25 bg-[rgb(var(--color-surface))] divide-y divide-[rgb(var(--color-border))] shadow-sm">
+        <div className="px-4 py-3 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-[rgb(var(--color-foreground))]">Clear Local Data</p>
+            <p className="text-xs text-[rgb(var(--color-foreground-muted))]">
+              Delete all local chats, API keys, providers, voice cache, and settings.
+            </p>
+          </div>
+          {!confirmClearData ? (
+            <button
+              type="button"
+              disabled={busyAppAction}
+              onClick={() => {
+                setConfirmClearData(true);
+                setShowUninstallOptions(false);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-red-500/40 text-red-500 hover:bg-red-500/10 disabled:opacity-50 flex-shrink-0"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Clear Data</span>
+            </button>
+          ) : (
+            <div className="flex items-center gap-1.5 flex-shrink-0">
+              <button
+                type="button"
+                disabled={busyAppAction}
+                onClick={async () => {
+                  setBusyAppAction(true);
+                  try {
+                    await window.exco.app.clearData();
+                    try {
+                      localStorage.clear();
+                    } catch {}
+                    window.location.reload();
+                  } catch (err) {
+                    showNotice('error', err instanceof Error ? err.message : 'Failed to clear data.');
+                    setBusyAppAction(false);
+                  }
+                }}
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-red-600 text-white hover:bg-red-500 disabled:opacity-50"
+              >
+                {busyAppAction ? 'Clearing...' : 'Confirm Clear'}
+              </button>
+              <button
+                type="button"
+                disabled={busyAppAction}
+                onClick={() => setConfirmClearData(false)}
+                className="px-2.5 py-1.5 text-xs rounded-lg border border-[rgb(var(--color-border))] hover:bg-[rgb(var(--color-surface-hover))]"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="px-4 py-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-[rgb(var(--color-foreground))]">Uninstall EXCO</p>
+              <p className="text-xs text-[rgb(var(--color-foreground-muted))]">
+                Remove EXCO from your system, with or without deleting local data.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={busyAppAction}
+              onClick={() => {
+                setShowUninstallOptions(v => !v);
+                setConfirmClearData(false);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-red-500/40 text-red-500 hover:bg-red-500/10 disabled:opacity-50 flex-shrink-0"
+            >
+              <AlertTriangle className="w-3.5 h-3.5" />
+              <span>Uninstall</span>
+            </button>
+          </div>
+
+          {showUninstallOptions && (
+            <div className="rounded-lg border border-red-500/30 bg-red-500/5 p-3 space-y-2">
+              <p className="text-xs font-medium text-[rgb(var(--color-foreground))]">
+                Choose how you want to uninstall EXCO:
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={busyAppAction}
+                  onClick={async () => {
+                    setBusyAppAction(true);
+                    try {
+                      const res = await window.exco.app.uninstall({ deleteData: true });
+                      if (!res?.success) {
+                        showNotice('error', res?.error || 'Failed to launch uninstaller.');
+                        setBusyAppAction(false);
+                      }
+                    } catch (err) {
+                      showNotice('error', err instanceof Error ? err.message : 'Uninstall failed.');
+                      setBusyAppAction(false);
+                    }
+                  }}
+                  className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-red-600 text-white hover:bg-red-500 disabled:opacity-50"
+                >
+                  Uninstall with Data
+                </button>
+                <button
+                  type="button"
+                  disabled={busyAppAction}
+                  onClick={async () => {
+                    setBusyAppAction(true);
+                    try {
+                      const res = await window.exco.app.uninstall({ deleteData: false });
+                      if (!res?.success) {
+                        showNotice('error', res?.error || 'Failed to launch uninstaller.');
+                        setBusyAppAction(false);
+                      }
+                    } catch (err) {
+                      showNotice('error', err instanceof Error ? err.message : 'Uninstall failed.');
+                      setBusyAppAction(false);
+                    }
+                  }}
+                  className="px-3 py-1.5 text-xs font-medium rounded-lg border border-[rgb(var(--color-border))] bg-[rgb(var(--color-surface))] hover:bg-[rgb(var(--color-surface-hover))] disabled:opacity-50"
+                >
+                  Uninstall without Data
+                </button>
+                <button
+                  type="button"
+                  disabled={busyAppAction}
+                  onClick={() => setShowUninstallOptions(false)}
+                  className="px-2.5 py-1.5 text-xs text-[rgb(var(--color-foreground-muted))] hover:text-[rgb(var(--color-foreground))]"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       </section>
     </div>
   );
