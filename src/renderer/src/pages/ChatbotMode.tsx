@@ -241,8 +241,8 @@ const ChatbotMode: React.FC = () => {
         await loadModelsAndUsage(nextKeyId);
       } else {
         setSelectedKeyId('');
-        setAvailableModels([]);
         setUsageSummary(null);
+        await loadModelsAndUsage('');
       }
     } catch (err) {
       console.error('Failed to load API keys:', err);
@@ -259,17 +259,12 @@ const ChatbotMode: React.FC = () => {
 
   const loadModelsAndUsage = useCallback(async (keyIdOverride?: string) => {
     const activeId = keyIdOverride ?? selectedKeyId;
-    if (!activeId && apiKeys.length === 0) {
-      setAvailableModels([]);
-      setUsageSummary(null);
-      return;
-    }
     setLoadingModels(true);
     try {
       const targetKeyId = activeId || apiKeys[0]?.id;
       const [models, usage] = await Promise.all([
         window.exco.providers.listModels({ allKeys: true, keyId: targetKeyId }),
-        window.exco.providers.getUsage({ keyId: targetKeyId }),
+        targetKeyId ? window.exco.providers.getUsage({ keyId: targetKeyId }) : Promise.resolve(null),
       ]);
       setAvailableModels(Array.isArray(models) ? models : []);
       if (usage) setUsageSummary(usage);

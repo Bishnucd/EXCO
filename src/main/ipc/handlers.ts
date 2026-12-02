@@ -987,11 +987,12 @@ export function registerChatHandlers(): void {
           );
         }
 
-        const provider = providerManager.getProviderForKeyProfile(cand.providerId, cand.keySecret);
+        const provider = providerManager.getProviderForKeyProfile(cand.providerId, cand.keySecret, cand.keyName);
         if (provider) {
+          const effectiveBase = profile.baseUrl || cand.baseUrl;
           provider.updateConfig({
             apiKey: cand.keySecret,
-            ...(profile.baseUrl ? { baseUrl: profile.baseUrl } : {}),
+            ...(effectiveBase ? { baseUrl: effectiveBase } : {}),
           });
         }
 
@@ -1959,11 +1960,12 @@ export function registerChatHandlers(): void {
           });
         }
 
-        const provider = providerManager.getProviderForKeyProfile(cand.providerId, cand.keySecret);
+        const provider = providerManager.getProviderForKeyProfile(cand.providerId, cand.keySecret, cand.keyName);
         if (provider) {
+          const effectiveBase = profile.baseUrl || cand.baseUrl;
           provider.updateConfig({
             apiKey: cand.keySecret,
-            ...(profile.baseUrl ? { baseUrl: profile.baseUrl } : {}),
+            ...(effectiveBase ? { baseUrl: effectiveBase } : {}),
           });
         }
         const targetProviderKey = provider ? provider.getId() : cand.providerId;
@@ -2656,11 +2658,72 @@ export function registerProviderHandlers(): void {
         .filter(Boolean);
     };
 
-    if (fetchAllKeys && allKeys.length > 0) {
-      const batches = await Promise.all(allKeys.map(k => loadModelsForKey(k).catch(() => [])));
+    if (fetchAllKeys) {
+      const batches = allKeys.length > 0
+        ? await Promise.all(allKeys.map(k => loadModelsForKey(k).catch(() => [])))
+        : [];
+      const keylessProvs = getProviders().filter(
+        p =>
+          p.enabled !== false &&
+          !p.config?.apiKey &&
+          (p.type === 'ollama' || (p.type === 'custom' && Boolean(p.config?.baseUrl)))
+      );
+      const keylessBatches = await Promise.all(
+        keylessProvs.map(async prov => {
+          try {
+            const baseUrl = (prov.config?.baseUrl || (prov.type === 'ollama' ? 'http://localhost:11434' : '')).trim();
+            if (!baseUrl) return [];
+            const inst = providerManager.getProvider(prov.id) || providerManager.getProviderForKeyProfile(prov.type, '', prov.name);
+            if (!inst) return [];
+            inst.updateConfig({ apiKey: '', baseUrl });
+            let models: any[] = [];
+            try {
+              models = await Promise.race<any[]>([
+                inst.listModels(),
+                new Promise<any[]>(resolve => setTimeout(() => resolve([]), 5000)),
+              ]);
+            } catch {
+              models = [];
+            }
+            if (models.length === 0 && prov.models?.length) {
+              models = prov.models;
+            } else if (models.length > 0) {
+              updateProvider(prov.id, { models });
+            }
+            return models
+              .map(m => {
+                if (!m || !m.id || m.isAvailable === false || m.available === false) return null;
+                if (isNonChatUtilityModel(m.id, m.name || '')) return null;
+                const bench = computeModelBenchmarks({ ...m, providerId: prov.type });
+                return {
+                  ...m,
+                  keyId: `provider:${prov.id}`,
+                  keyName: prov.name,
+                  providerId: prov.type,
+                  providerDisplayName: prov.name,
+                  tokensUsed: 0,
+                  tokenCap: m.contextWindow && m.contextWindow > 0 ? m.contextWindow : 128000,
+                  tokenCapScope: 'model' as const,
+                  tier: 'free' as const,
+                  category: bench.category,
+                  overallScore: bench.overallScore,
+                  categoryScores: {
+                    turbo: scoreModelForWorkflowCategory(bench.scores, bench.overallScore, 'turbo'),
+                    standard: scoreModelForWorkflowCategory(bench.scores, bench.overallScore, 'standard'),
+                    'deep-thought': scoreModelForWorkflowCategory(bench.scores, bench.overallScore, 'deep-thought'),
+                  },
+                };
+              })
+              .filter(Boolean);
+          } catch {
+            return [];
+          }
+        })
+      );
+
       const seen = new Set<string>();
       const combined: any[] = [];
-      for (const batch of batches) {
+      for (const batch of [...batches, ...keylessBatches]) {
         for (const m of batch) {
           const dedupeKey = `${m.keyId}:${m.id}`;
           if (!seen.has(dedupeKey)) {

@@ -187,11 +187,12 @@ async function handleChatCompletions(req: http.IncomingMessage, res: http.Server
     if (failedAuthKeys.has(cand.keyId)) continue;
 
     const profile = resolveApiKeyProfile(cand.keySecret, cand.providerId, cand.keyName);
-    const provider = providerManager.getProviderForKeyProfile(cand.providerId, cand.keySecret);
+    const provider = providerManager.getProviderForKeyProfile(cand.providerId, cand.keySecret, cand.keyName);
     if (provider) {
+      const effectiveBase = profile.baseUrl || cand.baseUrl;
       provider.updateConfig({
         apiKey: cand.keySecret,
-        ...(profile.baseUrl ? { baseUrl: profile.baseUrl } : {}),
+        ...(effectiveBase ? { baseUrl: effectiveBase } : {}),
       });
     }
 

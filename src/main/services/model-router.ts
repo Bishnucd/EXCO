@@ -30,6 +30,7 @@ export interface RoutedCandidate {
   keyId: string;
   keyName: string;
   keySecret: string;
+  baseUrl?: string;
   providerId: string;
   providerDisplayName: string;
   modelId: string;
@@ -618,7 +619,11 @@ export async function collectAllModelCandidates(
   resolveKeySecret: (entry: ApiKeyEntry) => Promise<string | null>,
   signal?: AbortSignal
 ): Promise<RoutedCandidate[]> {
-  const keysSig = allKeys.map(k => `${k.id}:${k.providerId}:${k.keyName}`).join('|');
+  const dbProvSig = getProviders()
+    .filter(p => p.enabled !== false && !p.config?.apiKey && (p.type === 'ollama' || (p.type === 'custom' && p.config?.baseUrl)))
+    .map(p => `${p.id}:${p.config?.baseUrl || ''}:${p.models?.length || 0}`)
+    .join('|');
+  const keysSig = `${allKeys.map(k => `${k.id}:${k.providerId}:${k.keyName}:${k.isValid}`).join('|')}__${dbProvSig}`;
   if (
     cachedPoolEntry &&
     cachedPoolEntry.keysSig === keysSig &&
@@ -731,12 +736,101 @@ export async function collectAllModelCandidates(
             keyId: entry.id,
             keyName: entry.keyName || profile.displayName,
             keySecret: secret,
+            baseUrl: profile.baseUrl || dbProv?.config?.baseUrl,
             providerId: resolvedProviderId,
             providerDisplayName: entry.keyName || profile.displayName,
             modelId: mId,
             modelName: m?.name || mId,
             category,
             tier: resolvedTier,
+            overallScore: bench.overallScore,
+            turboScore: scoreModelForWorkflowCategory(bench.scores, bench.overallScore, 'turbo'),
+            standardScore: scoreModelForWorkflowCategory(bench.scores, bench.overallScore, 'standard'),
+            deepThoughtScore: scoreModelForWorkflowCategory(bench.scores, bench.overallScore, 'deep-thought'),
+            contextWindow: m?.contextWindow || 32000,
+            ...scores,
+          });
+        }
+      })
+    );
+
+    // Also include enabled keyless providers (e.g. free OVH endpoints, local Ollama, keyless custom URLs)
+    const keylessProviders = dbProviders.filter(
+      p =>
+        p.enabled !== false &&
+        !p.config?.apiKey &&
+        (p.type === 'ollama' || (p.type === 'custom' && Boolean(p.config?.baseUrl)))
+    );
+
+    await Promise.all(
+      keylessProviders.map(async prov => {
+        if (signal?.aborted) return;
+        const baseUrl = (prov.config?.baseUrl || (prov.type === 'ollama' ? 'http://localhost:11434' : '')).trim();
+        if (!baseUrl) return;
+
+        let rawModels: any[] = Array.isArray(prov.models) && prov.models.length > 0 ? prov.models : [];
+        if (rawModels.length === 0) {
+          try {
+            const inst = providerManager.getProvider(prov.id) || providerManager.getProviderForKeyProfile(prov.type, '', prov.name);
+            if (inst) {
+              inst.updateConfig({ apiKey: '', baseUrl });
+              const fetched = await Promise.race<any[]>([
+                inst.listModels(),
+                new Promise<any[]>(resolve => setTimeout(() => resolve([]), DISCOVERY_TIMEOUT_MS)),
+              ]);
+              if (Array.isArray(fetched) && fetched.length > 0) {
+                rawModels = fetched;
+                try {
+                  updateProvider(prov.id, { models: fetched });
+                } catch {}
+              }
+            }
+          } catch {}
+        }
+
+        const keyId = `provider:${prov.id}`;
+        for (const m of rawModels) {
+          const mId = String(m?.id || '').trim();
+          if (!mId) continue;
+          if (m?.isAvailable === false || m?.available === false) continue;
+          if (isNonChatUtilityModel(mId, m?.name || '')) continue;
+
+          const dedupeKey = modelKey(keyId, mId);
+          if (seenKeyModel.has(dedupeKey)) continue;
+          seenKeyModel.add(dedupeKey);
+
+          const bench = computeModelBenchmarks({
+            id: mId,
+            name: m?.name,
+            providerId: prov.type,
+            supportsReasoning: m?.supportsReasoning,
+            supportsVision: m?.supportsVision,
+            contextWindow: m?.contextWindow,
+            capabilities: m?.capabilities,
+            category: m?.category,
+          });
+          const category = bench.category;
+          const scores = computeTaskScores({
+            modelId: mId,
+            modelName: m?.name,
+            providerId: prov.type,
+            baseUrl,
+            category,
+            supportsReasoning: m?.supportsReasoning,
+            contextWindow: m?.contextWindow,
+          });
+
+          candidates.push({
+            keyId,
+            keyName: prov.name,
+            keySecret: '',
+            baseUrl,
+            providerId: prov.type,
+            providerDisplayName: prov.name,
+            modelId: mId,
+            modelName: m?.name || mId,
+            category,
+            tier: 'free',
             overallScore: bench.overallScore,
             turboScore: scoreModelForWorkflowCategory(bench.scores, bench.overallScore, 'turbo'),
             standardScore: scoreModelForWorkflowCategory(bench.scores, bench.overallScore, 'standard'),

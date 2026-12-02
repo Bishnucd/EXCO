@@ -867,14 +867,13 @@ export async function runWorkspaceAgent(input: RunWorkspaceAgentInput): Promise<
       attemptsMade += 1;
       const prov = providerManager.getProviderForKeyProfile(cand.providerId, cand.keySecret, cand.keyName);
       if (!prov) continue;
-      if (cand.keySecret) {
-        const profile = resolveApiKeyProfile(cand.keySecret, cand.providerId, cand.keyName);
-        const patch: { apiKey: string; baseUrl?: string } = { apiKey: cand.keySecret };
-        if (profile.baseUrl) {
-          patch.baseUrl = profile.baseUrl;
-        }
-        prov.updateConfig(patch);
+      const profile = resolveApiKeyProfile(cand.keySecret, cand.providerId, cand.keyName);
+      const effectiveBase = profile.baseUrl || cand.baseUrl;
+      const patch: { apiKey: string; baseUrl?: string } = { apiKey: cand.keySecret || '' };
+      if (effectiveBase) {
+        patch.baseUrl = effectiveBase;
       }
+      prov.updateConfig(patch);
       const attemptStartedAt = Date.now();
       emitAgentEvent({
         runId,
