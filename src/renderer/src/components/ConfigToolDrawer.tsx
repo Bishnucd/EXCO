@@ -684,7 +684,7 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
         });
         showNotice('success', `Added provider "${providerForm.name.trim()}".`);
       }
-      await loadProviders();
+      await Promise.all([loadProviders(), loadApiKeys()]);
       window.dispatchEvent(new CustomEvent('exco:keys-updated'));
       setShowAddProviderModal(false);
       setEditingProviderId(null);

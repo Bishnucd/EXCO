@@ -2386,7 +2386,7 @@ async function extractAndPersistProviderModels(provider: AIProvider): Promise<AI
     ]);
 
     const keyAllowsPaid = secret ? await checkKeyPaidAccess(provider.type, secret, resolvedBaseUrl) : false;
-    const isKeylessEndpoint = !secret;
+    const isKeylessEndpoint = !secret && provider.type !== 'openrouter';
     const fetched = (Array.isArray(rawFetched) ? rawFetched : []).filter(m => {
       if (!m || !m.id) return false;
       if (m.isAvailable === false || m.available === false) return false;
@@ -2455,11 +2455,47 @@ export function registerProviderHandlers(): void {
     return getProviders().map(sanitizeProviderForIpc);
   });
 
+  async function syncProviderApiKeyToKeys(provider: AIProvider, rawSecret?: string): Promise<void> {
+    const cleanSecret = (rawSecret || '').trim();
+    if (!cleanSecret) return;
+    try {
+      const profile = resolveApiKeyProfile(cleanSecret, provider.type, provider.name);
+      const resolvedProviderId = profile.providerId || provider.type;
+      const keyName = provider.name.trim() || profile.displayName || 'Provider Key';
+      const existingKeys = getApiKeys();
+      const sameName = existingKeys.find(
+        k => k.keyName.trim().toLowerCase() === keyName.toLowerCase()
+      );
+      await storeApiKey(resolvedProviderId, keyName, cleanSecret);
+      const encryptedKey = await encrypt(cleanSecret);
+      if (sameName) {
+        updateApiKey(sameName.id, {
+          keyName,
+          providerId: resolvedProviderId,
+          encryptedKey,
+        });
+      } else {
+        createApiKey({
+          providerId: resolvedProviderId,
+          keyName,
+          key: encryptedKey,
+          encryptedKey,
+        } as any);
+      }
+      invalidateCandidatePoolCache();
+    } catch (err) {
+      console.warn('Failed to sync provider API key to API Keys:', err);
+    }
+  }
+
   ipcMain.handle(IPC_CHANNELS.PROVIDERS_CREATE, async (_event, input) => {
     invalidateCandidatePoolCache();
     const validated = validateInput(createProviderInputSchema, input);
     const created = createProvider(validated as any);
     providerManager.registerConfiguredProvider(created);
+    if (validated?.config?.apiKey) {
+      await syncProviderApiKeyToKeys(created, String(validated.config.apiKey));
+    }
     const populated = await extractAndPersistProviderModels(created);
     return sanitizeProviderForIpc(populated);
   });
@@ -2470,6 +2506,9 @@ export function registerProviderHandlers(): void {
     const updated = updateProvider(validated.id, validated.updates as any);
     if (updated) {
       providerManager.registerConfiguredProvider(updated);
+      if (updates?.config?.apiKey) {
+        await syncProviderApiKeyToKeys(updated, String(updates.config.apiKey));
+      }
       const needsExtract = updated.enabled && (!Array.isArray(updated.models) || updated.models.length === 0 || Boolean(updates?.config));
       const finalProvider = needsExtract ? await extractAndPersistProviderModels(updated) : updated;
       return sanitizeProviderForIpc(finalProvider);
@@ -2518,7 +2557,7 @@ export function registerProviderHandlers(): void {
 
       const profile = resolveApiKeyProfile(secret, provType);
       const keyAllowsPaid = secret ? await checkKeyPaidAccess(provType, secret, normalizedUrl) : false;
-      const isKeylessEndpoint = !secret;
+      const isKeylessEndpoint = !secret && provType !== 'openrouter';
 
       const accessible = (Array.isArray(fetched) ? fetched : [])
         .filter(m => {
@@ -2544,6 +2583,8 @@ export function registerProviderHandlers(): void {
     if (!provider) return { success: false, error: 'Provider not found' };
 
     try {
+      clearKeyPaidAccessCache();
+      invalidateCandidatePoolCache();
       const refreshed = await extractAndPersistProviderModels(provider);
       providerManager.registerConfiguredProvider(refreshed);
       const instance = providerManager.getProvider(refreshed.id);
@@ -2615,10 +2656,11 @@ export function registerProviderHandlers(): void {
       } catch {
         models = [];
       }
+      let fetchedFromLive = false;
       if (models.length === 0 && dbProvider?.models?.length) {
         models = dbProvider.models;
-      } else if (models.length > 0 && dbProvider) {
-        updateProvider(dbProvider.id, { models });
+      } else if (models.length > 0) {
+        fetchedFromLive = true;
       }
 
       let gatewayTokensUsed = 0;
@@ -2683,7 +2725,7 @@ export function registerProviderHandlers(): void {
         : null;
       const keyAllowsPaid = await checkKeyPaidAccess(resolvedType, secret, baseUrl, gatewayUsageData);
 
-      return models
+      const filteredList = models
         .map(m => {
           if (!m || !m.id) return null;
           if (m.isAvailable === false || m.available === false) return null;
@@ -2739,6 +2781,11 @@ export function registerProviderHandlers(): void {
           };
         })
         .filter(Boolean);
+
+      if (fetchedFromLive && dbProvider) {
+        updateProvider(dbProvider.id, { models: filteredList as any[] });
+      }
+      return filteredList;
     };
 
     if (fetchAllKeys) {
