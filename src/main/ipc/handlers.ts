@@ -2410,7 +2410,11 @@ async function extractAndPersistProviderModels(provider: AIProvider): Promise<AI
       return true;
     });
 
-    const modelsToSave = fetched.length > 0 ? fetched : provider.models || [];
+    const fetchedIds = new Set(fetched.map((m: any) => m.id));
+    const preservedManual = (provider.models || []).filter(
+      (m: any) => m && m.id && !fetchedIds.has(m.id) && !isNonChatUtilityModel(m.id, m.name || '')
+    );
+    const modelsToSave = fetched.length > 0 ? [...fetched, ...preservedManual] : provider.models || [];
     const baseImproved = !provider.config?.baseUrl && resolvedBaseUrl;
     if (fetched.length > 0 || baseImproved) {
       const updated = updateProvider(provider.id, {
@@ -2636,7 +2640,23 @@ export function registerProviderHandlers(): void {
       } catch {
         rawList = [];
       }
-      const candidatesBase = (Array.isArray(rawList) && rawList.length > 0 ? rawList : provider.models || []).filter(
+      const keyAllowsPaid = secret ? await checkKeyPaidAccess(provider.type, secret, resolvedBaseUrl) : false;
+      const isKeylessEndpoint = !secret && provider.type !== 'openrouter';
+      const fetched = (Array.isArray(rawList) ? rawList : []).filter((m: any) => {
+        if (!m || !m.id) return false;
+        if (m.isAvailable === false || m.available === false) return false;
+        if (isNonChatUtilityModel(m.id, m.name || '')) return false;
+        if (!isKeylessEndpoint) {
+          const tier = m.tier || inferModelTier(m, hintProfile, secret);
+          if (tier === 'paid' && !keyAllowsPaid) return false;
+        }
+        return true;
+      });
+      const fetchedIds = new Set(fetched.map((m: any) => m.id));
+      const preservedManual = (provider.models || []).filter(
+        (m: any) => m && m.id && !fetchedIds.has(m.id) && !isNonChatUtilityModel(m.id, m.name || '')
+      );
+      const candidatesBase = fetched.length > 0 ? [...fetched, ...preservedManual] : (provider.models || []).filter(
         (m: any) => m && m.id && m.isAvailable !== false && m.available !== false && !isNonChatUtilityModel(m.id, m.name || '')
       );
 
@@ -2645,18 +2665,22 @@ export function registerProviderHandlers(): void {
         return { ...conn, testedCount: 0, keptCount: 0 };
       }
 
-      // Silently probe each model in parallel in the background with "hi" — keep only models that return output
-      const CONCURRENCY = 16;
+      // Hybrid filter: low-concurrency probe that ONLY drops definite billing/access/not-found errors
+      // and keeps models on temporary 429 rate limits, timeouts, or reasoning-token responses.
+      const CONCURRENCY = 3;
       const keptModels: any[] = [];
       let sampleError = '';
       let cursor = 0;
+
+      const isHardRejectError = (msg: string): boolean =>
+        isBillingOrAccessError(msg) || /\b404\b|model_not_found|does not exist|not found/i.test(msg);
 
       const worker = async () => {
         while (cursor < candidatesBase.length) {
           const idx = cursor++;
           const m = candidatesBase[idx];
           const ctrl = new AbortController();
-          const timer = setTimeout(() => ctrl.abort(), 5500);
+          const timer = setTimeout(() => ctrl.abort(), 12000);
           try {
             const resp = await instance.complete({
               model: m.id,
@@ -2670,21 +2694,29 @@ export function registerProviderHandlers(): void {
                   status: 'complete',
                 },
               ],
-              maxTokens: 24,
+              maxTokens: 64,
               temperature: 0,
               signal: ctrl.signal,
             });
-            const textOut = (resp?.content || '').trim();
-            if (textOut.length > 0) {
+            const hasOutput =
+              (resp?.content || '').trim().length > 0 ||
+              (resp?.usage?.outputTokens ?? 0) > 0 ||
+              (resp?.usage?.totalTokens ?? 0) > 0;
+            if (hasOutput || resp) {
               keptModels.push({
                 ...m,
                 isAvailable: true,
-                ...(resp.usage ? { probeTokens: resp.usage } : {}),
+                ...(resp?.usage ? { probeTokens: resp.usage } : {}),
               });
             }
           } catch (probeErr: any) {
-            if (!sampleError) {
-              sampleError = probeErr instanceof Error ? probeErr.message : String(probeErr || '');
+            const errMsg = probeErr instanceof Error ? probeErr.message : String(probeErr || '');
+            if (!sampleError) sampleError = errMsg;
+            if (isHardRejectError(errMsg)) {
+              excludeModelForSession(m.id, errMsg);
+            } else {
+              // Temporary error (429 rate limit, timeout, 5xx, network) — keep the model
+              keptModels.push({ ...m, isAvailable: true });
             }
           } finally {
             clearTimeout(timer);
