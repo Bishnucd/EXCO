@@ -2759,7 +2759,7 @@ export function registerProviderHandlers(): void {
       let cursor = 0;
 
       const isHardRejectError = (msg: string): boolean =>
-        isBillingOrAccessError(msg) || /\b404\b|model_not_found|does not exist|not found/i.test(msg);
+        isBillingOrAccessError(msg) || /\b(404|410)\b|\bgone\b|model_not_found|does not exist|not found|decommissioned/i.test(msg);
 
       const worker = async () => {
         while (cursor < candidatesBase.length) {
@@ -2799,7 +2799,7 @@ export function registerProviderHandlers(): void {
             const errMsg = probeErr instanceof Error ? probeErr.message : String(probeErr || '');
             if (!sampleError) sampleError = errMsg;
             if (isHardRejectError(errMsg)) {
-              excludeModelForSession(m.id, errMsg);
+              excludeModelForSession(matchingKey?.id || provider.id, m.id);
             } else {
               // Temporary error (429 rate limit, timeout, 5xx, network) — keep the model
               keptModels.push({ ...m, isAvailable: true });

@@ -97,7 +97,11 @@ export function isBillingOrAccessError(err: unknown): boolean {
     msg.includes('not allowed') ||
     msg.includes('does not have access') ||
     msg.includes('model_not_found') ||
-    msg.includes('unknown model')
+    msg.includes('unknown model') ||
+    msg.includes('410') ||
+    /\bgone\b/i.test(msg) ||
+    msg.includes('decommissioned') ||
+    msg.includes('no longer available')
   );
 }
 
