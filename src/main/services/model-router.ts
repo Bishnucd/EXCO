@@ -616,9 +616,7 @@ export async function checkKeyPaidAccess(
         const d = json?.data || json;
         const remaining = d?.limit_remaining;
         const hasRemaining = remaining === null || remaining === undefined ? true : Number(remaining) > 0;
-        const allowed = Boolean(
-          d && hasRemaining && (d.is_free_tier === false || (remaining !== null && remaining !== undefined && Number(remaining) > 0))
-        );
+        const allowed = Boolean(d && d.is_free_tier === false && hasRemaining);
         keyPaidAccessCache.set(cacheKey, { allowed, checkedAt: Date.now() });
         return allowed;
       }
