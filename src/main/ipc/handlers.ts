@@ -140,6 +140,11 @@ import {
   type RoutedCandidate,
 } from '@main/services/model-router';
 import {
+  getOmniGatewayStatus,
+  startOmniGateway,
+  stopOmniGateway,
+} from '@main/services/omni-gateway';
+import {
   syncSkillOverrides,
   searchActiveSkills,
   getActiveSkills,
@@ -3601,6 +3606,20 @@ export function registerWorkAgentHandlers(): void {
 // ============================================================================
 
 export function registerSkillHandlers(): void {
+  ipcMain.handle('gateway:get-status', () => {
+    return getOmniGatewayStatus();
+  });
+
+  ipcMain.handle('gateway:toggle', async (_event, enable?: boolean) => {
+    const cur = getOmniGatewayStatus();
+    const shouldEnable = typeof enable === 'boolean' ? enable : !cur.running;
+    if (shouldEnable) {
+      return await startOmniGateway();
+    }
+    stopOmniGateway();
+    return getOmniGatewayStatus();
+  });
+
   ipcMain.handle('skills:sync-state', (_event, overrides) => {
     return syncSkillOverrides(overrides || {});
   });

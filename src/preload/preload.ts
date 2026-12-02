@@ -327,6 +327,11 @@ const workAgentApi = {
   },
 };
 
+const gatewayApi = {
+  getStatus: createInvoke<void, { running: boolean; port: number; baseUrl: string; requestsServed: number; failoversHandled: number; tokensSavedEstimate: number; lastError?: string }>('gateway:get-status'),
+  toggle: createInvoke<boolean | undefined, { running: boolean; port: number; baseUrl: string; requestsServed: number; failoversHandled: number; tokensSavedEstimate: number; lastError?: string }>('gateway:toggle'),
+};
+
 const skillsApi = {
   syncState: createInvoke<{ customSkills: any[]; deletedIds: string[]; disabledIds: string[] }, { totalActive: number }>('skills:sync-state'),
   search: createInvoke<{ query: string; category?: string; limit?: number }, any[]>('skills:search'),
@@ -344,6 +349,7 @@ contextBridge.exposeInMainWorld('exco', {
   chat: chatApi,
   work: workAgentApi,
   skills: skillsApi,
+  gateway: gatewayApi,
   providers: providersApi,
   keys: keysApi,
   workspace: workspaceApi,
@@ -368,6 +374,7 @@ declare global {
       chat: typeof chatApi;
       work: typeof workAgentApi;
       skills: typeof skillsApi;
+      gateway: typeof gatewayApi;
       providers: typeof providersApi;
       keys: typeof keysApi;
       workspace: typeof workspaceApi;

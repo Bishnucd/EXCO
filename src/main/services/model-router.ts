@@ -67,12 +67,23 @@ export interface OverviewerDecision {
 }
 
 const EXHAUSTED_COOLDOWN_MS = 10 * 60 * 1000;
+const BASE_COOLDOWN_MS = 15_000;
+const MAX_COOLDOWN_MS = 10 * 60 * 1000;
 const DISCOVERY_TIMEOUT_MS = 1100;
 const CANDIDATE_POOL_TTL_MS = 60 * 1000;
 
-const exhaustedUntil = new Map<string, { until: number; reason: string }>();
+const exhaustedUntil = new Map<string, { until: number; reason: string; failures: number }>();
 const exhaustedKeysUntil = new Map<string, { until: number; reason: string }>();
+const latencyTracker = new Map<string, { totalMs: number; count: number }>();
 let cachedPoolEntry: { keysSig: string; fetchedAt: number; candidates: RoutedCandidate[] } | null = null;
+
+export function compressPromptWhitespace(text: string): string {
+  if (!text || text.length < 120) return text;
+  return text
+    .replace(/[ \t]+\r?\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
 let inFlightPoolPromise: Promise<RoutedCandidate[]> | null = null;
 
 function modelKey(keyId: string, modelId: string): string {
@@ -136,10 +147,32 @@ export function markKeyAuthFailed(keyId: string, reason = 'unauthorized'): void 
 export function markModelExhausted(keyId: string, modelId: string, reason = 'quota'): void {
   if (!modelId) return;
   const k = modelKey(keyId || 'default', modelId);
-  exhaustedUntil.set(k, { until: Date.now() + EXHAUSTED_COOLDOWN_MS, reason });
+  const prev = exhaustedUntil.get(k);
+  const failures = (prev?.failures || 0) + 1;
+  const cooldownMs = Math.min(MAX_COOLDOWN_MS, BASE_COOLDOWN_MS * Math.pow(2, Math.min(failures - 1, 6)));
+  exhaustedUntil.set(k, { until: Date.now() + cooldownMs, reason, failures });
   if (isAuthError(reason)) {
     markKeyAuthFailed(keyId || 'default', reason);
   }
+}
+
+export function recordModelSuccess(keyId: string, modelId: string, latencyMs: number): void {
+  if (!modelId) return;
+  const k = modelKey(keyId || 'default', modelId);
+  exhaustedUntil.delete(k);
+  if (Number.isFinite(latencyMs) && latencyMs > 0) {
+    const prev = latencyTracker.get(k) || { totalMs: 0, count: 0 };
+    // Rolling window cap so recent latency stays responsive
+    const count = prev.count >= 20 ? 10 : prev.count + 1;
+    const totalMs = prev.count >= 20 ? (prev.totalMs / prev.count) * 9 + latencyMs : prev.totalMs + latencyMs;
+    latencyTracker.set(k, { totalMs, count });
+  }
+}
+
+export function getModelAverageLatency(keyId: string, modelId: string): number | null {
+  const entry = latencyTracker.get(modelKey(keyId || 'default', modelId));
+  if (!entry || entry.count === 0) return null;
+  return Math.round(entry.totalMs / entry.count);
 }
 
 export function clearModelExhaustion(modelId?: string): void {

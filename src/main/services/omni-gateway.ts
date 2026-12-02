@@ -1,0 +1,380 @@
+/**
+ * EXCO OmniGateway — Local OpenAI-Compatible AI Router & Gateway
+ * Inspired by OmniRoute: exposes http://127.0.0.1:20128/v1 so external coding
+ * tools (Claude Code, Cursor, Cline, OpenCode, Codex) share EXCO's unified
+ * API key pool, combo routing, and automatic failover.
+ */
+
+import * as http from 'http';
+import { getApiKeys } from '@main/database';
+import { getApiKey as getStoredApiKey, decrypt } from '@main/services/credential-vault';
+import { providerManager } from '@main/services/ai-providers';
+import {
+  collectAllModelCandidates,
+  compressPromptWhitespace,
+  isAuthError,
+  markKeyAuthFailed,
+  markModelExhausted,
+  recordModelSuccess,
+  routeTurnWithOverviewer,
+  type RoutedCandidate,
+} from '@main/services/model-router';
+import { resolveApiKeyProfile, type ModelCategory } from '@shared/utils';
+import type { ApiKeyEntry, Message } from '@shared/types';
+
+export interface OmniGatewayStatus {
+  running: boolean;
+  port: number;
+  baseUrl: string;
+  requestsServed: number;
+  failoversHandled: number;
+  tokensSavedEstimate: number;
+  lastError?: string;
+}
+
+const DEFAULT_GATEWAY_PORT = 20128;
+
+let server: http.Server | null = null;
+let activePort = DEFAULT_GATEWAY_PORT;
+let requestsServed = 0;
+let failoversHandled = 0;
+let tokensSavedEstimate = 0;
+let lastError: string | undefined;
+
+async function resolveKeySecret(match: ApiKeyEntry): Promise<string | null> {
+  const k = await getStoredApiKey(match.providerId, match.keyName);
+  if (k) return k;
+  if (match.encryptedKey && !match.encryptedKey.startsWith('encrypted:')) {
+    try {
+      return await decrypt(match.encryptedKey);
+    } catch {}
+  }
+  return null;
+}
+
+function mapComboToWorkflow(model?: string): { requestedModel?: string; workflowMode: ModelCategory } {
+  const m = String(model || '').trim().toLowerCase();
+  if (m === 'combo/fast' || m === 'combo/turbo') {
+    return { requestedModel: 'auto', workflowMode: 'turbo' };
+  }
+  if (m === 'combo/reasoning' || m === 'combo/deep-thought' || m === 'combo/coding') {
+    return { requestedModel: 'auto', workflowMode: 'deep-thought' };
+  }
+  if (m === 'combo/standard' || m === 'auto' || m === 'default' || !m) {
+    return { requestedModel: 'auto', workflowMode: 'standard' };
+  }
+  return { requestedModel: model, workflowMode: 'standard' };
+}
+
+function readJsonBody(req: http.IncomingMessage): Promise<any> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    req.on('data', (chunk: Buffer) => {
+      total += chunk.length;
+      if (total > 8 * 1024 * 1024) {
+        reject(new Error('Request body too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        const raw = Buffer.concat(chunks).toString('utf8').trim();
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch (err) {
+        reject(err);
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res: http.ServerResponse, status: number, payload: unknown, extraHeaders: Record<string, string> = {}): void {
+  res.writeHead(status, {
+    'Content-Type': 'application/json',
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Headers': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    ...extraHeaders,
+  });
+  res.end(JSON.stringify(payload));
+}
+
+async function handleListModels(res: http.ServerResponse): Promise<void> {
+  const allKeys = getApiKeys();
+  const pool = await collectAllModelCandidates(allKeys, resolveKeySecret);
+  const seen = new Set<string>();
+  const data: Array<{ id: string; object: string; created: number; owned_by: string }> = [
+    { id: 'auto', object: 'model', created: 1700000000, owned_by: 'exco-omni-gateway' },
+    { id: 'combo/fast', object: 'model', created: 1700000000, owned_by: 'exco-omni-gateway' },
+    { id: 'combo/standard', object: 'model', created: 1700000000, owned_by: 'exco-omni-gateway' },
+    { id: 'combo/reasoning', object: 'model', created: 1700000000, owned_by: 'exco-omni-gateway' },
+  ];
+  for (const c of pool) {
+    if (seen.has(c.modelId)) continue;
+    seen.add(c.modelId);
+    data.push({
+      id: c.modelId,
+      object: 'model',
+      created: 1700000000,
+      owned_by: c.providerDisplayName || c.providerId,
+    });
+  }
+  sendJson(res, 200, { object: 'list', data });
+}
+
+async function handleChatCompletions(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+  const body = await readJsonBody(req);
+  const rawMessages = Array.isArray(body?.messages) ? body.messages : [];
+  if (rawMessages.length === 0) {
+    sendJson(res, 400, { error: { message: 'messages array is required', type: 'invalid_request_error' } });
+    return;
+  }
+
+  let systemPrompt = '';
+  const chatMessages: Message[] = [];
+  let savedChars = 0;
+
+  for (let i = 0; i < rawMessages.length; i++) {
+    const m = rawMessages[i];
+    const role = m?.role === 'assistant' ? 'assistant' : m?.role === 'system' ? 'system' : 'user';
+    const rawText = typeof m?.content === 'string' ? m.content : JSON.stringify(m?.content ?? '');
+    const compressed = compressPromptWhitespace(rawText);
+    savedChars += Math.max(0, rawText.length - compressed.length);
+
+    if (role === 'system') {
+      systemPrompt = systemPrompt ? `${systemPrompt}\n\n${compressed}` : compressed;
+    } else {
+      chatMessages.push({
+        id: `gw-${Date.now()}-${i}`,
+        conversationId: 'omni-gateway',
+        role,
+        content: compressed,
+        createdAt: Date.now(),
+        status: 'complete',
+      });
+    }
+  }
+  if (savedChars > 0) {
+    tokensSavedEstimate += Math.ceil(savedChars / 4);
+  }
+
+  const allKeys = getApiKeys();
+  const pool = await collectAllModelCandidates(allKeys, resolveKeySecret);
+  if (pool.length === 0) {
+    sendJson(res, 503, { error: { message: 'No valid API keys configured in EXCO', type: 'service_unavailable' } });
+    return;
+  }
+
+  const { requestedModel, workflowMode } = mapComboToWorkflow(body?.model);
+  const lastUserText = [...chatMessages].reverse().find(m => m.role === 'user')?.content;
+  const decision = await routeTurnWithOverviewer({
+    pool,
+    promptText: typeof lastUserText === 'string' ? lastUserText : '',
+    requestedModel,
+    workflowMode,
+    preferredFailover: true,
+  });
+
+  const candidates: RoutedCandidate[] = decision?.candidates || pool;
+  const failedAuthKeys = new Set<string>();
+  let localFailovers = 0;
+  let lastErrMsg = 'All routed models failed';
+
+  for (let i = 0; i < candidates.length && i < 40; i++) {
+    const cand = candidates[i];
+    if (failedAuthKeys.has(cand.keyId)) continue;
+
+    const profile = resolveApiKeyProfile(cand.keySecret, cand.providerId, cand.keyName);
+    const provider = providerManager.getProviderForKeyProfile(cand.providerId, cand.keySecret);
+    if (provider) {
+      provider.updateConfig({
+        apiKey: cand.keySecret,
+        ...(profile.baseUrl ? { baseUrl: profile.baseUrl } : {}),
+      });
+    }
+
+    const startedAt = Date.now();
+    try {
+      const targetProviderKey = provider ? provider.getId() : cand.providerId;
+      const response = await providerManager.complete(targetProviderKey, {
+        model: cand.modelId,
+        messages: chatMessages,
+        systemPrompt: systemPrompt || undefined,
+        temperature: typeof body?.temperature === 'number' ? body.temperature : undefined,
+        maxTokens: typeof body?.max_tokens === 'number' ? body.max_tokens : undefined,
+      });
+
+      const content = (response?.content || '').trim();
+      if (!content) {
+        throw new Error(`Empty response from ${cand.modelId}`);
+      }
+
+      recordModelSuccess(cand.keyId, cand.modelId, Date.now() - startedAt);
+      requestsServed += 1;
+      failoversHandled += localFailovers;
+
+      const completionId = `chatcmpl-exco-${Date.now()}`;
+      const created = Math.floor(Date.now() / 1000);
+      const usage = response.usage
+        ? {
+            prompt_tokens: response.usage.inputTokens,
+            completion_tokens: response.usage.outputTokens,
+            total_tokens: response.usage.totalTokens,
+          }
+        : { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+
+      const extraHeaders = {
+        'X-EXCO-Model': cand.modelId,
+        'X-EXCO-Provider': cand.providerId,
+        'X-EXCO-Failovers': String(localFailovers),
+      };
+
+      if (body?.stream) {
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream',
+          'Cache-Control': 'no-cache',
+          Connection: 'keep-alive',
+          'Access-Control-Allow-Origin': '*',
+          ...extraHeaders,
+        });
+        res.write(
+          `data: ${JSON.stringify({
+            id: completionId,
+            object: 'chat.completion.chunk',
+            created,
+            model: cand.modelId,
+            choices: [{ index: 0, delta: { role: 'assistant', content }, finish_reason: null }],
+          })}\n\n`
+        );
+        res.write(
+          `data: ${JSON.stringify({
+            id: completionId,
+            object: 'chat.completion.chunk',
+            created,
+            model: cand.modelId,
+            choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+            usage,
+          })}\n\n`
+        );
+        res.write('data: [DONE]\n\n');
+        res.end();
+        return;
+      }
+
+      sendJson(
+        res,
+        200,
+        {
+          id: completionId,
+          object: 'chat.completion',
+          created,
+          model: cand.modelId,
+          choices: [
+            {
+              index: 0,
+              message: { role: 'assistant', content },
+              finish_reason: response.finishReason || 'stop',
+            },
+          ],
+          usage,
+        },
+        extraHeaders
+      );
+      return;
+    } catch (err: any) {
+      lastErrMsg = err instanceof Error ? err.message : String(err);
+      if (isAuthError(err)) {
+        failedAuthKeys.add(cand.keyId);
+        markKeyAuthFailed(cand.keyId, lastErrMsg);
+      } else {
+        markModelExhausted(cand.keyId, cand.modelId, lastErrMsg);
+      }
+      localFailovers += 1;
+    }
+  }
+
+  sendJson(res, 502, {
+    error: { message: lastErrMsg, type: 'upstream_error' },
+  });
+}
+
+export async function startOmniGateway(port = DEFAULT_GATEWAY_PORT): Promise<OmniGatewayStatus> {
+  if (server) return getOmniGatewayStatus();
+
+  const tryListen = (targetPort: number): Promise<number> =>
+    new Promise((resolve, reject) => {
+      const srv = http.createServer(async (req, res) => {
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204, {
+            'Access-Control-Allow-Origin': '*',
+            'Access-Control-Allow-Headers': '*',
+            'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+          });
+          res.end();
+          return;
+        }
+        const urlPath = (req.url || '/').split('?')[0];
+        try {
+          if (req.method === 'GET' && (urlPath === '/health' || urlPath === '/')) {
+            sendJson(res, 200, { status: 'ok', ...getOmniGatewayStatus() });
+          } else if (req.method === 'GET' && urlPath === '/v1/models') {
+            await handleListModels(res);
+          } else if (req.method === 'POST' && urlPath === '/v1/chat/completions') {
+            await handleChatCompletions(req, res);
+          } else {
+            sendJson(res, 404, { error: { message: `Unknown route: ${urlPath}` } });
+          }
+        } catch (err: any) {
+          sendJson(res, 500, { error: { message: err?.message || 'Internal gateway error' } });
+        }
+      });
+
+      srv.once('error', (err: any) => {
+        if (err?.code === 'EADDRINUSE' && targetPort === DEFAULT_GATEWAY_PORT) {
+          srv.close();
+          tryListen(0).then(resolve).catch(reject);
+        } else {
+          reject(err);
+        }
+      });
+
+      srv.listen(targetPort, '127.0.0.1', () => {
+        server = srv;
+        const addr = srv.address();
+        activePort = typeof addr === 'object' && addr ? addr.port : targetPort;
+        lastError = undefined;
+        resolve(activePort);
+      });
+    });
+
+  try {
+    await tryListen(port);
+  } catch (err: any) {
+    lastError = err?.message || 'Failed to start OmniGateway';
+  }
+  return getOmniGatewayStatus();
+}
+
+export function stopOmniGateway(): void {
+  if (server) {
+    try {
+      server.close();
+    } catch {}
+    server = null;
+  }
+}
+
+export function getOmniGatewayStatus(): OmniGatewayStatus {
+  return {
+    running: Boolean(server),
+    port: activePort,
+    baseUrl: `http://127.0.0.1:${activePort}/v1`,
+    requestsServed,
+    failoversHandled,
+    tokensSavedEstimate,
+    ...(lastError ? { lastError } : {}),
+  };
+}
