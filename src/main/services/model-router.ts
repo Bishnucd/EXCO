@@ -251,7 +251,7 @@ export function isQuotaOrModelUnavailableError(err: unknown): boolean {
 export function isNonChatUtilityModel(modelId: string, modelName = ''): boolean {
   const text = `${modelId} ${modelName}`.toLowerCase();
   if (text.trim() === 'auto') return false;
-  return /(embed|embedqa|nv-embed|bge-|e5-|rerank|nemoretriever|arctic-embed|tts|whisper|transcribe|imagen|veo|dall-e|flux|stable-diffusion|moderation|guard|shield|nemoguard|safety|topic-control|content-safety|parse|ocr|deplot|kosmos|audio|speech|realtime|live|robotics|computer-use|deep-research|gliner|pii|detector|synthetic-video|cosmos-|nvclip|riva-translate|ising-|calibration|starcoder2)/.test(
+  return /(embed|embedqa|nv-embed|bge-|e5-|rerank|nemoretriever|arctic-embed|tts|whisper|transcribe|imagen|veo|dall-e|flux|stable-diffusion|moderation|guard|shield|nemoguard|safeguard|safety|topic-control|content-safety|parse|ocr|deplot|kosmos|audio|speech|realtime|live|robotics|computer-use|deep-research|gliner|pii|detector|synthetic-video|cosmos-|nvclip|riva-translate|ising-|calibration|starcoder2|kling|seedream|seedance|hailuo|ideogram|wan2|flash-image|chatterbox|kokoro|qwen-image|happyhorse|lyria)/.test(
     text
   );
 }

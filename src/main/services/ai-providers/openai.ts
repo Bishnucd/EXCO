@@ -138,7 +138,7 @@ export class OpenAIProvider extends BaseAIProvider {
       case 'ollama':
         return 'http://localhost:11434';
       case 'openrouter':
-        return 'https://openrouter.ai/api';
+        return 'https://openrouter.ai/api/v1';
       case 'openai':
         return 'https://api.openai.com';
       default:
@@ -324,7 +324,9 @@ export class OpenAIProvider extends BaseAIProvider {
           m?.accessible !== false &&
           m?.allowed !== false &&
           m?.entitled !== false &&
-          m?.requires_payment !== true
+          m?.requires_payment !== true &&
+          (!Array.isArray(m?.output_modalities) || m.output_modalities.length === 0 || m.output_modalities.includes('text')) &&
+          (!Array.isArray(m?.input_modalities) || m.input_modalities.length === 0 || m.input_modalities.includes('text'))
       );
       const filtered = this.getType() === 'openai'
         ? accessibleList.filter((m: any) => {

@@ -681,7 +681,7 @@ const API_KEY_PREFIX_PROFILES: Array<{ prefix: string; profile: ApiKeyProfile }>
     profile: {
       providerId: 'openrouter',
       displayName: 'OpenRouter',
-      baseUrl: 'https://openrouter.ai/api',
+      baseUrl: 'https://openrouter.ai/api/v1',
       tier: 'paid',
     },
   },

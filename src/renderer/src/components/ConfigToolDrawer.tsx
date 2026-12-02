@@ -623,7 +623,7 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
     try {
       let normalizedUrl = providerForm.baseUrl.trim();
       if (!normalizedUrl && providerForm.type === 'openrouter') {
-        normalizedUrl = 'https://openrouter.ai/api';
+        normalizedUrl = 'https://openrouter.ai/api/v1';
       } else if (!normalizedUrl && providerForm.type === 'ollama') {
         normalizedUrl = 'http://localhost:11434';
       } else if (normalizedUrl && !/^https?:\/\//i.test(normalizedUrl)) {
@@ -2088,7 +2088,7 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
           {providers.map(provider => {
             const visuals = getProviderVisuals(provider);
             const ProviderIcon = visuals.Icon;
-            const endpointUrl = provider.config?.baseUrl || (provider.type === 'ollama' ? 'http://localhost:11434' : provider.type === 'openrouter' ? 'https://openrouter.ai/api' : '');
+            const endpointUrl = provider.config?.baseUrl || (provider.type === 'ollama' ? 'http://localhost:11434' : provider.type === 'openrouter' ? 'https://openrouter.ai/api/v1' : '');
 
             return (
               <div
@@ -2228,14 +2228,14 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
                   onChange={e => {
                     const nextType = e.target.value as 'custom' | 'openrouter' | 'ollama';
                     const defaultUrl = nextType === 'openrouter'
-                      ? 'https://openrouter.ai/api'
+                      ? 'https://openrouter.ai/api/v1'
                       : nextType === 'ollama'
                       ? 'http://localhost:11434'
                       : '';
                     setProviderForm({
                       ...providerForm,
                       type: nextType,
-                      baseUrl: defaultUrl || (providerForm.baseUrl === 'https://openrouter.ai/api' || providerForm.baseUrl === 'http://localhost:11434' ? '' : providerForm.baseUrl),
+                      baseUrl: defaultUrl || (providerForm.baseUrl === 'https://openrouter.ai/api/v1' || providerForm.baseUrl === 'https://openrouter.ai/api' || providerForm.baseUrl === 'http://localhost:11434' ? '' : providerForm.baseUrl),
                     });
                   }}
                   className="w-full"
@@ -2253,7 +2253,7 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
                   onChange={e => setProviderForm({ ...providerForm, baseUrl: e.target.value })}
                   placeholder={
                     providerForm.type === 'openrouter'
-                      ? 'https://openrouter.ai/api'
+                      ? 'https://openrouter.ai/api/v1'
                       : providerForm.type === 'ollama'
                       ? 'http://localhost:11434'
                       : 'https://your-provider-endpoint/v1'
