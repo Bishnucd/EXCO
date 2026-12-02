@@ -2131,19 +2131,29 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
                         const res = await window.exco.providers.test(provider.id);
                         await loadProviders();
                         window.dispatchEvent(new CustomEvent('exco:keys-updated'));
-                        showNotice(
-                          res?.success ? 'success' : 'error',
-                          res?.success ? `${provider.name} is reachable — models refreshed.` : `Connection check failed: ${res?.error || 'Unable to reach endpoint'}`
-                        );
+                        if (typeof res?.testedCount === 'number') {
+                          showNotice(
+                            res?.success ? 'success' : 'error',
+                            res?.success
+                              ? `${provider.name}: tested ${res.testedCount} models — kept ${res.keptCount} working.`
+                              : `${provider.name}: ${res?.error || `0 of ${res.testedCount} models responded.`}`
+                          );
+                        } else {
+                          showNotice(
+                            res?.success ? 'success' : 'error',
+                            res?.success ? `${provider.name} is reachable — models refreshed.` : `Connection check failed: ${res?.error || 'Unable to reach endpoint'}`
+                          );
+                        }
                       } finally {
                         setTestingProviderId(null);
                       }
                     }}
                     disabled={testingProviderId === provider.id}
                     className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-sm border border-[rgb(var(--color-border))] rounded hover:bg-[rgb(var(--color-surface-hover))] disabled:opacity-50 whitespace-nowrap flex-shrink-0"
+                    title="Send a background check to all models and keep only the ones that respond"
                   >
                     <TestTube className="w-4 h-4 flex-shrink-0" />
-                    <span>{testingProviderId === provider.id ? 'Testing...' : 'Test'}</span>
+                    <span>{testingProviderId === provider.id ? 'Extracting...' : 'Extract Models'}</span>
                   </button>
                   <label className="relative inline-flex items-center cursor-pointer">
                     <input

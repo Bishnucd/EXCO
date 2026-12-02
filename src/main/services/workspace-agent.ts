@@ -35,6 +35,8 @@ import {
   markKeyAuthFailed,
   markKeyPaidExhausted,
   markModelExhausted,
+  excludeModelForSession,
+  isBillingOrAccessError,
   clearModelExhaustion,
   routeTurnWithOverviewer,
   type RoutedCandidate,
@@ -946,6 +948,9 @@ export async function runWorkspaceAgent(input: RunWorkspaceAgentInput): Promise<
           errMsgL.includes('insufficient quota') ||
           errMsgL.includes('payment required') ||
           errMsgL.includes('402');
+        if (isBillingOrAccessError(err)) {
+          excludeModelForSession(cand.keyId, cand.modelId);
+        }
         if (isBillingExhausted) {
           markKeyPaidExhausted(cand.keySecret);
         }

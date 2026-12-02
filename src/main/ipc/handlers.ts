@@ -135,6 +135,9 @@ import {
   markModelExhausted,
   clearModelExhaustion,
   isQuotaOrModelUnavailableError,
+  isBillingOrAccessError,
+  excludeModelForSession,
+  clearExcludedModelsForProvider,
   checkKeyPaidAccess,
   clearKeyPaidAccessCache,
   markKeyPaidExhausted,
@@ -1193,16 +1196,25 @@ export function registerChatHandlers(): void {
 
           const errStr = err instanceof Error ? err.message : String(err);
           const shortErr = errStr.replace(/\s+/g, ' ').trim().slice(0, 180);
-          const errLower = errStr.toLowerCase();
-          if (
-            errLower.includes('402') ||
-            errLower.includes('insufficient_quota') ||
-            errLower.includes('insufficient balance') ||
-            errLower.includes('credit balance') ||
-            errLower.includes('add credits') ||
-            errLower.includes('payment required')
-          ) {
-            markKeyPaidExhausted(cand.keySecret);
+          if (isBillingOrAccessError(err)) {
+            excludeModelForSession(cand.keyId, cand.modelId);
+            // Also prune the failing model from the persisted provider record so it stays hidden
+            try {
+              const allProvs = getProviders();
+              const targetProv = allProvs.find(
+                p =>
+                  (cand.keyId.startsWith('provider:') && p.id === cand.keyId.slice('provider:'.length)) ||
+                  p.name?.trim().toLowerCase() === cand.keyName?.trim().toLowerCase() ||
+                  (cand.baseUrl && p.config?.baseUrl?.trim().replace(/\/+$/, '').toLowerCase() === cand.baseUrl.trim().replace(/\/+$/, '').toLowerCase())
+              );
+              if (targetProv && Array.isArray(targetProv.models) && targetProv.models.length > 0) {
+                const pruned = targetProv.models.filter(m => m.id !== cand.modelId);
+                if (pruned.length !== targetProv.models.length) {
+                  updateProvider(targetProv.id, { models: pruned });
+                  sendToRenderer('exco:models-updated', { removedModelId: cand.modelId });
+                }
+              }
+            } catch {}
             invalidateCandidatePoolCache();
           }
           if (isAuthError(err)) {
@@ -2584,24 +2596,126 @@ export function registerProviderHandlers(): void {
 
     try {
       clearKeyPaidAccessCache();
+      clearExcludedModelsForProvider((provider.models || []).map((m: any) => m.id).filter(Boolean));
       invalidateCandidatePoolCache();
-      const refreshed = await extractAndPersistProviderModels(provider);
-      providerManager.registerConfiguredProvider(refreshed);
-      const instance = providerManager.getProvider(refreshed.id);
-      if (!instance) return { success: false, error: 'Provider could not be initialized' };
 
-      // Attach a matching saved API key if one exists for this provider type
+      // Attach a matching saved API key if one exists for this provider
       const keys = getApiKeys();
-      const matchingKey = keys.find(k => k.keyName === refreshed.name || k.providerId === refreshed.type);
-      if (matchingKey && !refreshed.config?.apiKey) {
-        let secret = await getStoredApiKey(matchingKey.providerId, matchingKey.keyName);
+      const matchingKey = keys.find(
+        k => k.keyName.trim().toLowerCase() === provider.name.trim().toLowerCase() || k.providerId === provider.type
+      );
+      let secret = provider.config?.apiKey || '';
+      if (!secret && matchingKey) {
+        secret = (await getStoredApiKey(matchingKey.providerId, matchingKey.keyName)) || '';
         if (!secret && matchingKey.encryptedKey && !matchingKey.encryptedKey.startsWith('encrypted:')) {
-          secret = await decrypt(matchingKey.encryptedKey).catch(() => null);
+          secret = (await decrypt(matchingKey.encryptedKey).catch(() => null)) || '';
         }
-        if (secret) instance.updateConfig({ apiKey: secret });
       }
 
-      return await instance.validateConnection();
+      const hintProfile = resolveApiKeyProfile(secret, provider.type, provider.name);
+      const resolvedBaseUrl = provider.config?.baseUrl?.trim() || hintProfile.baseUrl || '';
+
+      providerManager.registerConfiguredProvider(provider);
+      const instance =
+        providerManager.getProvider(provider.id) ||
+        providerManager.getProviderForKeyProfile(provider.type, secret || undefined, provider.name);
+      if (!instance) return { success: false, error: 'Provider could not be initialized' };
+
+      instance.updateConfig({
+        ...(secret ? { apiKey: secret } : {}),
+        ...(resolvedBaseUrl ? { baseUrl: resolvedBaseUrl } : {}),
+      });
+
+      // Fetch candidate chat models from endpoint (or existing configured list)
+      let rawList: any[] = [];
+      try {
+        rawList = await Promise.race<any[]>([
+          instance.listModels(),
+          new Promise<any[]>(resolve => setTimeout(() => resolve([]), 5000)),
+        ]);
+      } catch {
+        rawList = [];
+      }
+      const candidatesBase = (Array.isArray(rawList) && rawList.length > 0 ? rawList : provider.models || []).filter(
+        (m: any) => m && m.id && m.isAvailable !== false && m.available !== false && !isNonChatUtilityModel(m.id, m.name || '')
+      );
+
+      if (candidatesBase.length === 0) {
+        const conn = await instance.validateConnection();
+        return { ...conn, testedCount: 0, keptCount: 0 };
+      }
+
+      // Silently probe each model in parallel in the background with "hi" — keep only models that return output
+      const CONCURRENCY = 16;
+      const keptModels: any[] = [];
+      let sampleError = '';
+      let cursor = 0;
+
+      const worker = async () => {
+        while (cursor < candidatesBase.length) {
+          const idx = cursor++;
+          const m = candidatesBase[idx];
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 5500);
+          try {
+            const resp = await instance.complete({
+              model: m.id,
+              messages: [
+                {
+                  id: `probe-${idx}`,
+                  conversationId: 'provider-probe',
+                  role: 'user',
+                  content: 'hi',
+                  createdAt: Date.now(),
+                  status: 'complete',
+                },
+              ],
+              maxTokens: 24,
+              temperature: 0,
+              signal: ctrl.signal,
+            });
+            const textOut = (resp?.content || '').trim();
+            if (textOut.length > 0) {
+              keptModels.push({
+                ...m,
+                isAvailable: true,
+                ...(resp.usage ? { probeTokens: resp.usage } : {}),
+              });
+            }
+          } catch (probeErr: any) {
+            if (!sampleError) {
+              sampleError = probeErr instanceof Error ? probeErr.message : String(probeErr || '');
+            }
+          } finally {
+            clearTimeout(timer);
+          }
+        }
+      };
+
+      const workerCount = Math.min(CONCURRENCY, candidatesBase.length);
+      await Promise.all(Array.from({ length: workerCount }, () => worker()));
+
+      clearExcludedModelsForProvider(keptModels.map(m => m.id));
+      const updated = updateProvider(provider.id, {
+        models: keptModels,
+        config: {
+          ...provider.config,
+          ...(resolvedBaseUrl ? { baseUrl: resolvedBaseUrl } : {}),
+          testedAt: Date.now(),
+        } as any,
+      });
+      if (updated) {
+        providerManager.registerConfiguredProvider(updated);
+      }
+      invalidateCandidatePoolCache();
+      sendToRenderer('exco:models-updated', { providerId: provider.id, keptCount: keptModels.length });
+
+      return {
+        success: keptModels.length > 0,
+        testedCount: candidatesBase.length,
+        keptCount: keptModels.length,
+        ...(keptModels.length === 0 && sampleError ? { error: `0 of ${candidatesBase.length} models responded (${sampleError.slice(0, 120)})` } : {}),
+      };
     } catch (error) {
       return { success: false, error: error instanceof Error ? error.message : 'Test failed' };
     }
@@ -2648,19 +2762,24 @@ export function registerProviderHandlers(): void {
       instance.updateConfig(updatePayload);
 
       let models: any[] = [];
-      try {
-        models = await Promise.race<any[]>([
-          instance.listModels(),
-          new Promise<any[]>(resolve => setTimeout(() => resolve([]), 5000)),
-        ]);
-      } catch {
-        models = [];
-      }
       let fetchedFromLive = false;
-      if (models.length === 0 && dbProvider?.models?.length) {
-        models = dbProvider.models;
-      } else if (models.length > 0) {
-        fetchedFromLive = true;
+      if ((dbProvider?.config as any)?.testedAt && Array.isArray(dbProvider?.models)) {
+        // Respect verified working models from the last background Test sweep
+        models = dbProvider!.models;
+      } else {
+        try {
+          models = await Promise.race<any[]>([
+            instance.listModels(),
+            new Promise<any[]>(resolve => setTimeout(() => resolve([]), 5000)),
+          ]);
+        } catch {
+          models = [];
+        }
+        if (models.length === 0 && dbProvider?.models?.length) {
+          models = dbProvider.models;
+        } else if (models.length > 0) {
+          fetchedFromLive = true;
+        }
       }
 
       let gatewayTokensUsed = 0;

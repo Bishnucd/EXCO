@@ -76,8 +76,50 @@ const CANDIDATE_POOL_TTL_MS = 60 * 1000;
 
 const exhaustedUntil = new Map<string, { until: number; reason: string; failures: number }>();
 const exhaustedKeysUntil = new Map<string, { until: number; reason: string }>();
+const permanentlyExcludedModels = new Set<string>();
 const latencyTracker = new Map<string, { totalMs: number; count: number }>();
 let cachedPoolEntry: { keysSig: string; fetchedAt: number; candidates: RoutedCandidate[] } | null = null;
+
+export function isBillingOrAccessError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
+  return (
+    msg.includes('402') ||
+    msg.includes('minimum') ||
+    msg.includes('$1') ||
+    msg.includes('add credits') ||
+    msg.includes('insufficient balance') ||
+    msg.includes('insufficient quota') ||
+    msg.includes('insufficient_quota') ||
+    msg.includes('credit balance') ||
+    msg.includes('payment required') ||
+    msg.includes('not accessible') ||
+    msg.includes('not entitled') ||
+    msg.includes('not allowed') ||
+    msg.includes('does not have access') ||
+    msg.includes('model_not_found') ||
+    msg.includes('unknown model')
+  );
+}
+
+export function excludeModelForSession(keyId: string, modelId: string): void {
+  if (!modelId) return;
+  permanentlyExcludedModels.add(modelKey(keyId || 'default', modelId));
+  permanentlyExcludedModels.add(`*::${modelId}`);
+}
+
+export function clearExcludedModelsForProvider(modelIds: string[] = []): void {
+  if (modelIds.length === 0) {
+    permanentlyExcludedModels.clear();
+    return;
+  }
+  const idSet = new Set(modelIds);
+  for (const k of Array.from(permanentlyExcludedModels)) {
+    const mId = k.split('::')[1];
+    if (mId && idSet.has(mId)) {
+      permanentlyExcludedModels.delete(k);
+    }
+  }
+}
 
 export function compressPromptWhitespace(text: string): string {
   if (!text || text.length < 120) return text;
@@ -189,6 +231,9 @@ export function clearModelExhaustion(modelId?: string): void {
 
 export function isModelExhausted(keyId: string, modelId: string): boolean {
   const kid = keyId || 'default';
+  if (permanentlyExcludedModels.has(modelKey(kid, modelId)) || permanentlyExcludedModels.has(`*::${modelId}`)) {
+    return true;
+  }
   const keyEntry = exhaustedKeysUntil.get(kid);
   if (keyEntry) {
     if (Date.now() > keyEntry.until) {
