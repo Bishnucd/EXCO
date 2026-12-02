@@ -647,25 +647,39 @@ export async function checkKeyPaidAccess(
       return cached.allowed;
     }
     try {
-      const endpoint = baseUrl && baseUrl.includes('openrouter')
-        ? `${baseUrl.replace(/\/+$/, '').replace(/\/v1$/, '')}/v1/auth/key`
-        : 'https://openrouter.ai/api/v1/auth/key';
+      const authRoot = baseUrl && baseUrl.includes('openrouter')
+        ? baseUrl.replace(/\/+$/, '').replace(/\/v1$/, '')
+        : 'https://openrouter.ai/api';
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 2500);
-      const resp = await fetch(endpoint, {
-        headers: { Authorization: `Bearer ${cleanSecret}` },
-        signal: controller.signal,
-      }).finally(() => clearTimeout(timer));
-      if (resp.ok) {
-        const json: any = await resp.json().catch(() => null);
+      const timer = setTimeout(() => controller.abort(), 3000);
+      const headers = { Authorization: `Bearer ${cleanSecret}` };
+      const [keyResp, creditsResp] = await Promise.all([
+        fetch(`${authRoot}/v1/auth/key`, { headers, signal: controller.signal }),
+        fetch(`${authRoot}/v1/credits`, { headers, signal: controller.signal }).catch(() => null),
+      ]).finally(() => clearTimeout(timer));
+
+      if (keyResp.ok) {
+        const json: any = await keyResp.json().catch(() => null);
         const d = json?.data || json;
         const remaining = d?.limit_remaining;
         const hasRemaining = remaining === null || remaining === undefined ? true : Number(remaining) > 0;
-        const allowed = Boolean(d && d.is_free_tier === false && hasRemaining);
+        const keyAllowed = Boolean(d && d.is_free_tier === false && hasRemaining);
+
+        let hasPositiveCredits = true;
+        if (creditsResp && creditsResp.ok) {
+          const cJson: any = await creditsResp.json().catch(() => null);
+          const cData = cJson?.data || cJson;
+          if (typeof cData?.total_credits === 'number') {
+            const balance = cData.total_credits - (Number(cData.total_usage) || 0);
+            hasPositiveCredits = balance > 0;
+          }
+        }
+
+        const allowed = Boolean(keyAllowed && hasPositiveCredits);
         keyPaidAccessCache.set(cacheKey, { allowed, checkedAt: Date.now() });
         return allowed;
       }
-      if (resp.status === 401 || resp.status === 403 || resp.status === 402) {
+      if (keyResp.status === 401 || keyResp.status === 403 || keyResp.status === 402) {
         keyPaidAccessCache.set(cacheKey, { allowed: false, checkedAt: Date.now() });
         return false;
       }
