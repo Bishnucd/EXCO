@@ -30,6 +30,7 @@ import { ChatbotMode } from './pages/ChatbotMode';
 import { InfoPage } from './pages/InfoPage';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import { ConfigToolDrawer, type ConfigToolId } from './components/ConfigToolDrawer';
+import { OnboardingTour } from './components/OnboardingTour';
 import { VisualOverlay } from './components/VisualOverlay';
 import { ExcoLogo } from './components/ExcoLogo';
 import { cn } from '@shared/utils';
@@ -657,6 +658,7 @@ function App() {
           </div>
         </div>
       )}
+      <OnboardingTour />
     </div>
   );
 }

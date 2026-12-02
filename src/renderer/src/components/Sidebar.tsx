@@ -479,6 +479,7 @@ export function Sidebar({
     <div className="flex-1 overflow-y-auto p-2 flex flex-col min-h-0">
       {/* New Chat Button */}
       <button
+        data-tour="new-chat"
         onClick={handleNewConversation}
         className={cn(
           'w-full flex items-center gap-2.5 px-3 py-2 rounded-lg mb-3',
@@ -1518,6 +1519,7 @@ export function Sidebar({
             <button
               key={tool.id}
               type="button"
+              data-tour={`nav-${tool.id === 'api-keys' ? 'keys' : tool.id}`}
               onClick={() => {
                 if (onOpenConfigTool) {
                   onOpenConfigTool(tool.id);

@@ -2045,6 +2045,7 @@ const ChatbotMode: React.FC = () => {
             <div className="flex items-center gap-2 min-w-0 flex-wrap">
               <button
                 type="button"
+                data-tour="select-folder"
                 onClick={handleSelectFolder}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[rgb(var(--color-border))] bg-[rgb(var(--color-surface))]/80 hover:bg-[rgb(var(--color-surface-hover))] text-xs font-medium whitespace-nowrap flex-shrink-0 transition-colors"
                 title={
@@ -2143,6 +2144,7 @@ const ChatbotMode: React.FC = () => {
           </div>
 
           <form
+            data-tour="composer-input"
             onSubmit={handleSendMessage}
             onClick={() => textareaRef.current?.focus()}
             className="relative rounded-3xl border border-[rgb(var(--color-border))] ui-translucent shadow-xl px-4 py-3 transition-all focus-within:border-[rgb(var(--color-primary))]"
@@ -2276,8 +2278,8 @@ const ChatbotMode: React.FC = () => {
                 )}
 
                 {/* Model Selector — optional override, does NOT disable auto-fallback */}
-                {apiKeys.length > 0 && (
-                  <div className="relative" ref={modelSelectorRef}>
+                {(apiKeys.length > 0 || availableModels.length > 0) && (
+                  <div className="relative" ref={modelSelectorRef} data-tour="model-selector">
                     <button
                       type="button"
                       onClick={e => {
@@ -2481,6 +2483,7 @@ const ChatbotMode: React.FC = () => {
                 {/* Live Voice Chat Button (Right next to Voice Input Button) */}
                 <button
                   type="button"
+                  data-tour="live-voice"
                   onClick={handleStartLiveVoiceChat}
                   className={cn(
                     'w-8 h-8 flex items-center justify-center rounded-full transition-colors',
