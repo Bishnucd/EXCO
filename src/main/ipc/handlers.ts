@@ -1093,7 +1093,7 @@ export function registerChatHandlers(): void {
         }
 
         const targetProviderKey = provider ? provider.getId() : cand.providerId;
-        const attemptTimeoutMs = candidatesToTry.length > attempt + 1 ? 15000 : 35000;
+        const attemptTimeoutMs = candidatesToTry.length > attempt + 1 ? 22000 : 40000;
         const attemptCtrl = new AbortController();
         const onParentAbort = () => attemptCtrl.abort();
         if (abortController.signal.aborted) {
@@ -1303,7 +1303,12 @@ export function registerChatHandlers(): void {
             } catch {}
             invalidateCandidatePoolCache();
           }
-          if (isAuthError(err)) {
+          const isNvidiaModelUnauthorized =
+            Boolean(cand.baseUrl?.includes('nvidia.com')) && isAuthError(err);
+          if (isNvidiaModelUnauthorized) {
+            excludeModelForSession(cand.keyId, cand.modelId);
+            markModelExhausted(cand.keyId, cand.modelId, errStr);
+          } else if (isAuthError(err)) {
             failedAuthKeys.add(cand.keyId);
             markKeyAuthFailed(cand.keyId, errStr);
           } else {
