@@ -20,7 +20,7 @@ import { initializeVault, getVaultStatus } from '@main/services/credential-vault
 import { providerManager } from '@main/services/ai-providers';
 import { runBackgroundStartupKeyValidation } from '@main/services/model-router';
 import { registerAllIpcHandlers } from '@main/ipc/handlers';
-import { startOmniGateway, stopOmniGateway } from '@main/services/omni-gateway';
+import { startExcoGateway, stopExcoGateway } from '@main/services/exco-gateway';
 import {
   WINDOW_DEFAULTS,
   WINDOW_TITLE,
@@ -305,9 +305,9 @@ function createApplicationMenu(): Menu {
 function setupIpc(): void {
   // Register all handlers
   registerAllIpcHandlers();
-  void startOmniGateway().then(st => {
+  void startExcoGateway().then(st => {
     if (st.running) {
-      console.log(`[OmniGateway] OpenAI-compatible router listening on ${st.baseUrl}`);
+      console.log(`[EXCO Gateway] OpenAI-compatible router listening on ${st.baseUrl}`);
     }
   });
 
@@ -536,7 +536,7 @@ function setupAppEvents(): void {
   // Before quit
   app.on('before-quit', () => {
     global.isQuitting = true;
-    stopOmniGateway();
+    stopExcoGateway();
     closeDatabase();
   });
 

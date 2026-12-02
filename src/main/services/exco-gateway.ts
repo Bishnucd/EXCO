@@ -1,8 +1,7 @@
 /**
- * EXCO OmniGateway — Local OpenAI-Compatible AI Router & Gateway
- * Inspired by OmniRoute: exposes http://127.0.0.1:20128/v1 so external coding
- * tools (Claude Code, Cursor, Cline, OpenCode, Codex) share EXCO's unified
- * API key pool, combo routing, and automatic failover.
+ * EXCO Local AI Gateway — OpenAI-Compatible Router & Failover Endpoint
+ * Exposes http://127.0.0.1:21420/v1 so local tools and editors can route
+ * requests through EXCO's unified key pool, workflow tiers, and failover engine.
  */
 
 import * as http from 'http';
@@ -22,7 +21,7 @@ import {
 import { resolveApiKeyProfile, type ModelCategory } from '@shared/utils';
 import type { ApiKeyEntry, Message } from '@shared/types';
 
-export interface OmniGatewayStatus {
+export interface ExcoGatewayStatus {
   running: boolean;
   port: number;
   baseUrl: string;
@@ -32,7 +31,7 @@ export interface OmniGatewayStatus {
   lastError?: string;
 }
 
-const DEFAULT_GATEWAY_PORT = 20128;
+const DEFAULT_GATEWAY_PORT = 21420;
 
 let server: http.Server | null = null;
 let activePort = DEFAULT_GATEWAY_PORT;
@@ -52,15 +51,15 @@ async function resolveKeySecret(match: ApiKeyEntry): Promise<string | null> {
   return null;
 }
 
-function mapComboToWorkflow(model?: string): { requestedModel?: string; workflowMode: ModelCategory } {
+function mapRouteProfileToWorkflow(model?: string): { requestedModel?: string; workflowMode: ModelCategory } {
   const m = String(model || '').trim().toLowerCase();
-  if (m === 'combo/fast' || m === 'combo/turbo') {
+  if (m === 'exco/fast' || m === 'exco/turbo') {
     return { requestedModel: 'auto', workflowMode: 'turbo' };
   }
-  if (m === 'combo/reasoning' || m === 'combo/deep-thought' || m === 'combo/coding') {
+  if (m === 'exco/deep-thought' || m === 'exco/reasoning' || m === 'exco/coding') {
     return { requestedModel: 'auto', workflowMode: 'deep-thought' };
   }
-  if (m === 'combo/standard' || m === 'auto' || m === 'default' || !m) {
+  if (m === 'exco/standard' || m === 'auto' || m === 'default' || !m) {
     return { requestedModel: 'auto', workflowMode: 'standard' };
   }
   return { requestedModel: model, workflowMode: 'standard' };
@@ -107,10 +106,10 @@ async function handleListModels(res: http.ServerResponse): Promise<void> {
   const pool = await collectAllModelCandidates(allKeys, resolveKeySecret);
   const seen = new Set<string>();
   const data: Array<{ id: string; object: string; created: number; owned_by: string }> = [
-    { id: 'auto', object: 'model', created: 1700000000, owned_by: 'exco-omni-gateway' },
-    { id: 'combo/fast', object: 'model', created: 1700000000, owned_by: 'exco-omni-gateway' },
-    { id: 'combo/standard', object: 'model', created: 1700000000, owned_by: 'exco-omni-gateway' },
-    { id: 'combo/reasoning', object: 'model', created: 1700000000, owned_by: 'exco-omni-gateway' },
+    { id: 'auto', object: 'model', created: 1700000000, owned_by: 'exco-gateway' },
+    { id: 'exco/fast', object: 'model', created: 1700000000, owned_by: 'exco-gateway' },
+    { id: 'exco/standard', object: 'model', created: 1700000000, owned_by: 'exco-gateway' },
+    { id: 'exco/deep-thought', object: 'model', created: 1700000000, owned_by: 'exco-gateway' },
   ];
   for (const c of pool) {
     if (seen.has(c.modelId)) continue;
@@ -149,7 +148,7 @@ async function handleChatCompletions(req: http.IncomingMessage, res: http.Server
     } else {
       chatMessages.push({
         id: `gw-${Date.now()}-${i}`,
-        conversationId: 'omni-gateway',
+        conversationId: 'exco-gateway',
         role,
         content: compressed,
         createdAt: Date.now(),
@@ -168,7 +167,7 @@ async function handleChatCompletions(req: http.IncomingMessage, res: http.Server
     return;
   }
 
-  const { requestedModel, workflowMode } = mapComboToWorkflow(body?.model);
+  const { requestedModel, workflowMode } = mapRouteProfileToWorkflow(body?.model);
   const lastUserText = [...chatMessages].reverse().find(m => m.role === 'user')?.content;
   const decision = await routeTurnWithOverviewer({
     pool,
@@ -301,8 +300,8 @@ async function handleChatCompletions(req: http.IncomingMessage, res: http.Server
   });
 }
 
-export async function startOmniGateway(port = DEFAULT_GATEWAY_PORT): Promise<OmniGatewayStatus> {
-  if (server) return getOmniGatewayStatus();
+export async function startExcoGateway(port = DEFAULT_GATEWAY_PORT): Promise<ExcoGatewayStatus> {
+  if (server) return getExcoGatewayStatus();
 
   const tryListen = (targetPort: number): Promise<number> =>
     new Promise((resolve, reject) => {
@@ -319,7 +318,7 @@ export async function startOmniGateway(port = DEFAULT_GATEWAY_PORT): Promise<Omn
         const urlPath = (req.url || '/').split('?')[0];
         try {
           if (req.method === 'GET' && (urlPath === '/health' || urlPath === '/')) {
-            sendJson(res, 200, { status: 'ok', ...getOmniGatewayStatus() });
+            sendJson(res, 200, { status: 'ok', ...getExcoGatewayStatus() });
           } else if (req.method === 'GET' && urlPath === '/v1/models') {
             await handleListModels(res);
           } else if (req.method === 'POST' && urlPath === '/v1/chat/completions') {
@@ -353,12 +352,12 @@ export async function startOmniGateway(port = DEFAULT_GATEWAY_PORT): Promise<Omn
   try {
     await tryListen(port);
   } catch (err: any) {
-    lastError = err?.message || 'Failed to start OmniGateway';
+    lastError = err?.message || 'Failed to start EXCO Gateway';
   }
-  return getOmniGatewayStatus();
+  return getExcoGatewayStatus();
 }
 
-export function stopOmniGateway(): void {
+export function stopExcoGateway(): void {
   if (server) {
     try {
       server.close();
@@ -367,7 +366,7 @@ export function stopOmniGateway(): void {
   }
 }
 
-export function getOmniGatewayStatus(): OmniGatewayStatus {
+export function getExcoGatewayStatus(): ExcoGatewayStatus {
   return {
     running: Boolean(server),
     port: activePort,

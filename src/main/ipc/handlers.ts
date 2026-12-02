@@ -140,10 +140,10 @@ import {
   type RoutedCandidate,
 } from '@main/services/model-router';
 import {
-  getOmniGatewayStatus,
-  startOmniGateway,
-  stopOmniGateway,
-} from '@main/services/omni-gateway';
+  getExcoGatewayStatus,
+  startExcoGateway,
+  stopExcoGateway,
+} from '@main/services/exco-gateway';
 import {
   syncSkillOverrides,
   searchActiveSkills,
@@ -3607,17 +3607,17 @@ export function registerWorkAgentHandlers(): void {
 
 export function registerSkillHandlers(): void {
   ipcMain.handle('gateway:get-status', () => {
-    return getOmniGatewayStatus();
+    return getExcoGatewayStatus();
   });
 
   ipcMain.handle('gateway:toggle', async (_event, enable?: boolean) => {
-    const cur = getOmniGatewayStatus();
+    const cur = getExcoGatewayStatus();
     const shouldEnable = typeof enable === 'boolean' ? enable : !cur.running;
     if (shouldEnable) {
-      return await startOmniGateway();
+      return await startExcoGateway();
     }
-    stopOmniGateway();
-    return getOmniGatewayStatus();
+    stopExcoGateway();
+    return getExcoGatewayStatus();
   });
 
   ipcMain.handle('skills:sync-state', (_event, overrides) => {

@@ -66,6 +66,7 @@ export interface OverviewerDecision {
   reason: string;
 }
 
+// Exponential cooldown and rolling latency tracking for EXCO router
 const EXHAUSTED_COOLDOWN_MS = 10 * 60 * 1000;
 const BASE_COOLDOWN_MS = 15_000;
 const MAX_COOLDOWN_MS = 10 * 60 * 1000;
