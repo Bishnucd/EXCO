@@ -199,7 +199,7 @@ export class OpenAIProvider extends BaseAIProvider {
     };
   }
 
-  async listModels(): Promise<AIModel[]> {
+  async listModels(options?: { includePaidOpenRouter?: boolean }): Promise<AIModel[]> {
     let base = '';
     try {
       base = this.resolveBaseUrl(this.config.baseUrl);
@@ -339,7 +339,7 @@ export class OpenAIProvider extends BaseAIProvider {
             }
             return idL.includes('gpt') || /^o[134](-|$)/.test(idL) || idL.startsWith('chatgpt');
           })
-        : isOpenRouterEndpoint
+        : isOpenRouterEndpoint && !options?.includePaidOpenRouter
         ? accessibleList.filter((m: any) => isOpenRouterFreeModel(m))
         : accessibleList;
 

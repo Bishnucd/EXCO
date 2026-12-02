@@ -2729,11 +2729,11 @@ export function registerProviderHandlers(): void {
         ...(resolvedBaseUrl ? { baseUrl: resolvedBaseUrl } : {}),
       });
 
-      // Fetch candidate chat models from endpoint (or existing configured list)
+      // Fetch full official catalog chat models from endpoint (including OpenRouter paid models for Free/Paid categorization)
       let rawList: any[] = [];
       try {
         rawList = await Promise.race<any[]>([
-          instance.listModels(),
+          instance.listModels({ includePaidOpenRouter: true }),
           new Promise<any[]>(resolve => setTimeout(() => resolve([]), 5000)),
         ]);
       } catch {
@@ -2742,45 +2742,38 @@ export function registerProviderHandlers(): void {
       const isOpenRouterSource = provider.type === 'openrouter' || resolvedBaseUrl.includes('openrouter.ai');
       const keyAllowsPaid = secret ? await checkKeyPaidAccess(provider.type, secret, resolvedBaseUrl) : false;
       const isKeylessEndpoint = !secret && provider.type !== 'openrouter';
-      const fetched = (Array.isArray(rawList) ? rawList : []).filter((m: any) => {
-        if (!m || !m.id) return false;
-        if (m.isAvailable === false || m.available === false) return false;
-        if (isNonChatUtilityModel(m.id, m.name || '')) return false;
-        if (isOpenRouterSource && !isOpenRouterFreeModel(m)) return false;
-        if (!isKeylessEndpoint) {
-          const tier = m.tier || inferModelTier(m, hintProfile, secret);
-          if (tier === 'paid' && !keyAllowsPaid) return false;
-        }
-        return true;
-      });
-      const fetchedIds = new Set(fetched.map((m: any) => m.id));
-      const preservedManual = (provider.models || []).filter(
-        (m: any) =>
-          m &&
-          m.id &&
-          !fetchedIds.has(m.id) &&
-          !isNonChatUtilityModel(m.id, m.name || '') &&
-          (!isOpenRouterSource || isOpenRouterFreeModel(m))
-      );
-      const candidatesBase = fetched.length > 0 ? [...fetched, ...preservedManual] : (provider.models || []).filter(
-        (m: any) =>
-          m &&
-          m.id &&
-          m.isAvailable !== false &&
-          m.available !== false &&
-          !isNonChatUtilityModel(m.id, m.name || '') &&
-          (!isOpenRouterSource || isOpenRouterFreeModel(m))
-      );
 
-      if (candidatesBase.length === 0) {
+      const classifyTier = (m: any): 'free' | 'paid' => {
+        if (isOpenRouterSource) return isOpenRouterFreeModel(m) ? 'free' : 'paid';
+        if (isKeylessEndpoint) return 'free';
+        return (m?.tier === 'free' || m?.tier === 'paid') ? m.tier : inferModelTier(m, hintProfile, secret);
+      };
+
+      const fetched = (Array.isArray(rawList) ? rawList : [])
+        .filter((m: any) => m && m.id && m.isAvailable !== false && m.available !== false && !isNonChatUtilityModel(m.id, m.name || ''))
+        .map((m: any) => ({ ...m, tier: classifyTier(m) }));
+
+      const fetchedIds = new Set(fetched.map((m: any) => m.id));
+      const preservedManual = (provider.models || [])
+        .filter((m: any) => m && m.id && !fetchedIds.has(m.id) && !isNonChatUtilityModel(m.id, m.name || ''))
+        .map((m: any) => ({ ...m, tier: classifyTier(m) }));
+
+      const allCandidates = fetched.length > 0 ? [...fetched, ...preservedManual] : (provider.models || [])
+        .filter((m: any) => m && m.id && m.isAvailable !== false && m.available !== false && !isNonChatUtilityModel(m.id, m.name || ''))
+        .map((m: any) => ({ ...m, tier: classifyTier(m) }));
+
+      if (allCandidates.length === 0) {
         const conn = await instance.validateConnection();
-        return { ...conn, testedCount: 0, keptCount: 0 };
+        return { ...conn, testedCount: 0, keptCount: 0, extractedModels: [] };
       }
 
-      // Hybrid filter: low-concurrency probe that ONLY drops definite billing/access/not-found errors
-      // and keeps models on temporary 429 rate limits, timeouts, or reasoning-token responses.
+      // Only probe models that are free or allowed by key credits (avoids wasting time/credits on 400+ unpaid models)
+      const candidatesToProbe = allCandidates.filter(
+        (m: any) => m.tier === 'free' || keyAllowsPaid || isKeylessEndpoint
+      );
+      const probeResultMap = new Map<string, { ok: boolean; errMsg?: string; usage?: any }>();
+
       const CONCURRENCY = 3;
-      const keptModels: any[] = [];
       let sampleError = '';
       let cursor = 0;
 
@@ -2788,9 +2781,9 @@ export function registerProviderHandlers(): void {
         isBillingOrAccessError(msg) || /\b(404|410)\b|\bgone\b|model_not_found|does not exist|not found|decommissioned/i.test(msg);
 
       const worker = async () => {
-        while (cursor < candidatesBase.length) {
+        while (cursor < candidatesToProbe.length) {
           const idx = cursor++;
-          const m = candidatesBase[idx];
+          const m = candidatesToProbe[idx];
           const ctrl = new AbortController();
           const timer = setTimeout(() => ctrl.abort(), 12000);
           try {
@@ -2814,21 +2807,16 @@ export function registerProviderHandlers(): void {
               (resp?.content || '').trim().length > 0 ||
               (resp?.usage?.outputTokens ?? 0) > 0 ||
               (resp?.usage?.totalTokens ?? 0) > 0;
-            if (hasOutput || resp) {
-              keptModels.push({
-                ...m,
-                isAvailable: true,
-                ...(resp?.usage ? { probeTokens: resp.usage } : {}),
-              });
-            }
+            probeResultMap.set(m.id, { ok: Boolean(hasOutput || resp), usage: resp?.usage });
           } catch (probeErr: any) {
             const errMsg = probeErr instanceof Error ? probeErr.message : String(probeErr || '');
             if (!sampleError) sampleError = errMsg;
             if (isHardRejectError(errMsg)) {
               excludeModelForSession(matchingKey?.id || provider.id, m.id);
+              probeResultMap.set(m.id, { ok: false, errMsg });
             } else {
-              // Temporary error (429 rate limit, timeout, 5xx, network) — keep the model
-              keptModels.push({ ...m, isAvailable: true });
+              // Temporary error (429 rate limit, timeout, 5xx, network) — keep as selectable
+              probeResultMap.set(m.id, { ok: true });
             }
           } finally {
             clearTimeout(timer);
@@ -2836,33 +2824,61 @@ export function registerProviderHandlers(): void {
         }
       };
 
-      const workerCount = Math.min(CONCURRENCY, candidatesBase.length);
-      await Promise.all(Array.from({ length: workerCount }, () => worker()));
-
-      clearExcludedModelsForProvider(keptModels.map(m => m.id));
-      const updated = updateProvider(provider.id, {
-        models: keptModels,
-        config: {
-          ...provider.config,
-          ...(resolvedBaseUrl ? { baseUrl: resolvedBaseUrl } : {}),
-          testedAt: Date.now(),
-        } as any,
-      });
-      if (updated) {
-        providerManager.registerConfiguredProvider(updated);
+      const workerCount = Math.min(CONCURRENCY, candidatesToProbe.length);
+      if (workerCount > 0) {
+        await Promise.all(Array.from({ length: workerCount }, () => worker()));
       }
-      invalidateCandidatePoolCache();
-      sendToRenderer('exco:models-updated', { providerId: provider.id, keptCount: keptModels.length });
+
+      const extractedModels = allCandidates.map((m: any) => {
+        const probe = probeResultMap.get(m.id);
+        const isPaidBlocked = m.tier === 'paid' && !keyAllowsPaid && !isKeylessEndpoint;
+        const recommended = isPaidBlocked ? false : probe ? probe.ok : true;
+        return {
+          ...m,
+          isAvailable: true,
+          recommended,
+          accessStatus: isPaidBlocked ? 'unpaid' : probe && !probe.ok ? 'error' : 'working',
+          ...(probe?.errMsg ? { probeError: probe.errMsg.slice(0, 100) } : {}),
+          ...(probe?.usage ? { probeTokens: probe.usage } : {}),
+        };
+      });
+
+      const workingModels = extractedModels.filter(m => m.recommended);
+      clearExcludedModelsForProvider(workingModels.map(m => m.id));
 
       return {
-        success: keptModels.length > 0,
-        testedCount: candidatesBase.length,
-        keptCount: keptModels.length,
-        ...(keptModels.length === 0 && sampleError ? { error: `0 of ${candidatesBase.length} models responded (${sampleError.slice(0, 120)})` } : {}),
+        success: extractedModels.length > 0,
+        testedCount: candidatesToProbe.length,
+        keptCount: workingModels.length,
+        extractedModels,
+        ...(workingModels.length === 0 && sampleError ? { error: `0 of ${candidatesToProbe.length} models responded (${sampleError.slice(0, 120)})` } : {}),
       };
     } catch (error) {
       return { success: false, error: error instanceof Error ? error.message : 'Test failed' };
     }
+  });
+
+  ipcMain.handle('providers:save-extracted-models', async (_event, input: { providerId: string; models: any[] }) => {
+    const provider = getProvider(input?.providerId);
+    if (!provider) return { success: false, savedCount: 0, error: 'Provider not found' };
+    const selectedModels = (Array.isArray(input?.models) ? input.models : []).map((m: any) => ({
+      ...m,
+      isAvailable: true,
+    }));
+    clearExcludedModelsForProvider(selectedModels.map((m: any) => m.id));
+    const updated = updateProvider(provider.id, {
+      models: selectedModels,
+      config: {
+        ...provider.config,
+        testedAt: Date.now(),
+      } as any,
+    });
+    if (updated) {
+      providerManager.registerConfiguredProvider(updated);
+    }
+    invalidateCandidatePoolCache();
+    sendToRenderer('exco:models-updated', { providerId: provider.id, keptCount: selectedModels.length });
+    return { success: true, savedCount: selectedModels.length };
   });
 
   ipcMain.handle(IPC_CHANNELS.PROVIDERS_LIST_MODELS, async (_event, input) => {

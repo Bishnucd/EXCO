@@ -240,6 +240,14 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
   const [editingProviderId, setEditingProviderId] = useState<string | null>(null);
   const [providerError, setProviderError] = useState<string | null>(null);
   const [testingProviderId, setTestingProviderId] = useState<string | null>(null);
+  const [extractModal, setExtractModal] = useState<{
+    providerId: string;
+    providerName: string;
+    models: any[];
+    selectedIds: Record<string, boolean>;
+    search: string;
+    saving: boolean;
+  } | null>(null);
   const [fetchingProviderModels, setFetchingProviderModels] = useState(false);
   const [providerForm, setProviderForm] = useState({
     name: '',
@@ -2129,19 +2137,24 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
                       setTestingProviderId(provider.id);
                       try {
                         const res = await window.exco.providers.test(provider.id);
-                        await loadProviders();
-                        window.dispatchEvent(new CustomEvent('exco:keys-updated'));
-                        if (typeof res?.testedCount === 'number') {
-                          showNotice(
-                            res?.success ? 'success' : 'error',
-                            res?.success
-                              ? `${provider.name}: tested ${res.testedCount} models — kept ${res.keptCount} working.`
-                              : `${provider.name}: ${res?.error || `0 of ${res.testedCount} models responded.`}`
-                          );
+                        const extracted = Array.isArray(res?.extractedModels) ? res.extractedModels : [];
+                        if (extracted.length > 0) {
+                          const initialSelected: Record<string, boolean> = {};
+                          for (const m of extracted) {
+                            initialSelected[m.id] = m.recommended !== false;
+                          }
+                          setExtractModal({
+                            providerId: provider.id,
+                            providerName: provider.name,
+                            models: extracted,
+                            selectedIds: initialSelected,
+                            search: '',
+                            saving: false,
+                          });
                         } else {
                           showNotice(
                             res?.success ? 'success' : 'error',
-                            res?.success ? `${provider.name} is reachable — models refreshed.` : `Connection check failed: ${res?.error || 'Unable to reach endpoint'}`
+                            res?.error || `No models found on ${provider.name}.`
                           );
                         }
                       } finally {
@@ -2339,6 +2352,185 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
           </div>
         </div>
       )}
+
+      {/* Extract Models Selection Popup (Free / Paid Categories + Search + Select All) */}
+      {extractModal && (() => {
+        const q = extractModal.search.trim().toLowerCase();
+        const visibleModels = extractModal.models.filter(
+          (m: any) => !q || `${m.id} ${m.name || ''}`.toLowerCase().includes(q)
+        );
+        const freeModels = visibleModels.filter((m: any) => m.tier === 'free');
+        const paidModels = visibleModels.filter((m: any) => m.tier !== 'free');
+        const totalSelectedCount = extractModal.models.filter((m: any) => extractModal.selectedIds[m.id]).length;
+        const allVisibleSelected = visibleModels.length > 0 && visibleModels.every((m: any) => extractModal.selectedIds[m.id]);
+
+        const toggleGroup = (items: any[], checked: boolean) => {
+          setExtractModal(prev => {
+            if (!prev) return null;
+            const next = { ...prev.selectedIds };
+            for (const m of items) next[m.id] = checked;
+            return { ...prev, selectedIds: next };
+          });
+        };
+
+        const renderCategorySection = (title: string, badgeClass: string, items: any[]) => {
+          if (items.length === 0) return null;
+          const allGroupSelected = items.every((m: any) => extractModal.selectedIds[m.id]);
+          const groupSelectedCount = items.filter((m: any) => extractModal.selectedIds[m.id]).length;
+          return (
+            <div className="space-y-1.5">
+              <div className="sticky top-0 z-10 flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[rgb(var(--color-surface-hover))] border border-[rgb(var(--color-border))]">
+                <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={allGroupSelected}
+                    onChange={e => toggleGroup(items, e.target.checked)}
+                  />
+                  <span className={cn('px-1.5 py-0.5 rounded text-[10px] font-bold uppercase', badgeClass)}>
+                    {title}
+                  </span>
+                  <span className="text-[rgb(var(--color-foreground-muted))] font-normal">
+                    ({groupSelectedCount}/{items.length})
+                  </span>
+                </label>
+              </div>
+              <div className="space-y-1 pl-1">
+                {items.map((m: any) => {
+                  const checked = Boolean(extractModal.selectedIds[m.id]);
+                  return (
+                    <label
+                      key={m.id}
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-transparent hover:border-[rgb(var(--color-border))] hover:bg-[rgb(var(--color-surface-hover))] cursor-pointer text-xs"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={e => {
+                            const val = e.target.checked;
+                            setExtractModal(prev =>
+                              prev
+                                ? { ...prev, selectedIds: { ...prev.selectedIds, [m.id]: val } }
+                                : null
+                            );
+                          }}
+                        />
+                        <span className="truncate font-mono text-[11px]" title={m.id}>
+                          {m.name && m.name !== m.id ? `${m.name} (${m.id})` : m.id}
+                        </span>
+                      </div>
+                      {m.accessStatus === 'unpaid' && (
+                        <span className="text-[10px] text-amber-500/80 flex-shrink-0">Paid / Unfunded</span>
+                      )}
+                      {m.accessStatus === 'error' && (
+                        <span className="text-[10px] text-red-400/90 flex-shrink-0" title={m.probeError || 'Access error'}>
+                          Unavailable
+                        </span>
+                      )}
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        };
+
+        return (
+          <div className="fixed inset-0 bg-black/55 flex items-center justify-center z-50 p-4">
+            <div className="bg-[rgb(var(--color-surface))] border border-[rgb(var(--color-border))] rounded-xl max-w-lg w-full p-5 shadow-2xl flex flex-col max-h-[85vh]">
+              <div className="flex items-center justify-between gap-2 pb-3 border-b border-[rgb(var(--color-border))]">
+                <div>
+                  <h3 className="text-base font-semibold">Select Models — {extractModal.providerName}</h3>
+                  <p className="text-xs text-[rgb(var(--color-foreground-muted))]">
+                    Only the ticked models will be saved and available in EXCO.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setExtractModal(null)}
+                  className="p-1 rounded-md text-[rgb(var(--color-foreground-muted))] hover:bg-[rgb(var(--color-surface-hover))]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="py-3 space-y-2.5 border-b border-[rgb(var(--color-border))]">
+                <input
+                  type="text"
+                  value={extractModal.search}
+                  onChange={e => setExtractModal(prev => (prev ? { ...prev, search: e.target.value } : null))}
+                  placeholder="Search models by name or ID..."
+                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-[rgb(var(--color-border))] bg-[rgb(var(--color-background))]"
+                />
+                <div className="flex items-center justify-between text-xs">
+                  <label className="flex items-center gap-2 cursor-pointer font-medium">
+                    <input
+                      type="checkbox"
+                      checked={allVisibleSelected}
+                      onChange={e => toggleGroup(visibleModels, e.target.checked)}
+                    />
+                    <span>Select All{q ? ' (Filtered)' : ''}</span>
+                  </label>
+                  <span className="text-[rgb(var(--color-foreground-muted))] font-mono">
+                    {totalSelectedCount} of {extractModal.models.length} selected
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto py-3 space-y-4">
+                {visibleModels.length === 0 ? (
+                  <p className="text-xs text-center text-[rgb(var(--color-foreground-muted))] py-6">
+                    No models match "{extractModal.search}".
+                  </p>
+                ) : (
+                  <>
+                    {renderCategorySection('Free', 'bg-emerald-500/15 text-emerald-500', freeModels)}
+                    {renderCategorySection('Paid', 'bg-amber-500/15 text-amber-500', paidModels)}
+                  </>
+                )}
+              </div>
+
+              <div className="pt-3 border-t border-[rgb(var(--color-border))] flex justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={extractModal.saving}
+                  onClick={() => setExtractModal(null)}
+                  className="px-4 py-1.5 text-xs rounded-lg border border-[rgb(var(--color-border))] hover:bg-[rgb(var(--color-surface-hover))]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={extractModal.saving}
+                  onClick={async () => {
+                    const chosen = extractModal.models.filter((m: any) => extractModal.selectedIds[m.id]);
+                    setExtractModal(prev => (prev ? { ...prev, saving: true } : null));
+                    try {
+                      const saved = await window.exco.providers.saveExtractedModels({
+                        providerId: extractModal.providerId,
+                        models: chosen,
+                      });
+                      await loadProviders();
+                      window.dispatchEvent(new CustomEvent('exco:keys-updated'));
+                      showNotice(
+                        'success',
+                        `${extractModal.providerName}: saved ${saved?.savedCount ?? chosen.length} selected model(s).`
+                      );
+                      setExtractModal(null);
+                    } catch (err) {
+                      showNotice('error', err instanceof Error ? err.message : 'Failed to save models.');
+                      setExtractModal(prev => (prev ? { ...prev, saving: false } : null));
+                    }
+                  }}
+                  className="px-4 py-1.5 text-xs font-semibold rounded-lg bg-[rgb(var(--color-primary))] text-[rgb(var(--color-primary-foreground))] hover:bg-[rgb(var(--color-primary-hover))] disabled:opacity-50"
+                >
+                  {extractModal.saving ? 'Saving...' : `Save Selected (${totalSelectedCount})`}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 

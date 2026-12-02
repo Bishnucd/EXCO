@@ -76,7 +76,7 @@ export abstract class BaseAIProvider {
   abstract getName(): string;
   abstract getType(): AIProvider['type'];
   abstract getCapabilities(): ModelCapabilities;
-  abstract listModels(): Promise<AIModel[]>;
+  abstract listModels(options?: { includePaidOpenRouter?: boolean }): Promise<AIModel[]>;
   abstract validateConnection(): Promise<{ success: boolean; error?: string }>;
 
   abstract complete(options: CompletionOptions): Promise<CompletionResponse>;
