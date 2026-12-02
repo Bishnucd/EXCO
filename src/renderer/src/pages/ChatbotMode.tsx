@@ -2393,7 +2393,6 @@ const ChatbotMode: React.FC = () => {
 
                           {rankedModels.map((m: any) => {
                             const sourceTag = m.keyName || m.providerDisplayName || getProviderDisplayName(m.providerId);
-                            const isFree = m.tier === 'free' || m.id.includes(':free');
                             return (
                               <button
                                 key={`${m.keyId || m.providerId}:${m.id}`}
@@ -2425,14 +2424,6 @@ const ChatbotMode: React.FC = () => {
                                       {sourceTag}
                                     </span>
                                   )}
-                                </span>
-                                <span
-                                  className={cn(
-                                    'px-1.5 py-0.5 rounded text-[10px] font-semibold flex-shrink-0',
-                                    isFree ? 'bg-emerald-500/15 text-emerald-500' : 'bg-amber-500/15 text-amber-500'
-                                  )}
-                                >
-                                  {isFree ? 'Free' : 'Paid'}
                                 </span>
                               </button>
                             );

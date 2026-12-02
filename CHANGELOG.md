@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.2.1
+
+- **OpenRouter `/v1/credits` Balance Check**:
+  - Checks OpenRouter's `/v1/credits` balance in addition to `/v1/auth/key` so `$0` balance accounts keep only `:free` / `$0`-pricing models.
+- **Cleaner Chat Model Selector**:
+  - Removed `Free` / `Paid` tags from the chat space Model Selector while keeping them visible in **Overview**.
+
 ## v0.2.0
 
 - **Strict Extracted Models Everywhere**:
