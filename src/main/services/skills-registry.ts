@@ -21,6 +21,7 @@ interface SkillOverrides {
 }
 
 const CATEGORY_LABELS: Record<string, string> = {
+  'popular': 'Popular',
   'agent-technologies': 'Agent Technologies',
   'api-development': 'API Development',
   'app-development': 'App Development',

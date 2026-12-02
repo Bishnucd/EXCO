@@ -93,7 +93,7 @@ function isRetryableError(err: unknown): boolean {
     msg.includes('econnreset') || msg.includes('etimedout') ||
     msg.includes('fetch failed') || msg.includes('network') ||
     msg.includes('429') || msg.includes('rate limit') ||
-    msg.includes('502') || msg.includes('503') || msg.includes('504') ||
+    msg.includes('500') || msg.includes('502') || msg.includes('503') || msg.includes('504') ||
     msg.includes('overloaded') || msg.includes('too many requests')
   );
 }
@@ -219,6 +219,13 @@ export class OpenAIProvider extends BaseAIProvider {
     const directModelsUrl = `${cleanBase}/models`;
     if (!candidateUrls.includes(directModelsUrl)) {
       candidateUrls.push(directModelsUrl);
+    }
+    // Native Ollama model discovery fallback (/api/tags)
+    if (this.getType() === 'ollama' || cleanBase.includes('11434')) {
+      const ollamaTagsUrl = `${cleanBase.replace(/\/v1$/, '')}/api/tags`;
+      if (!candidateUrls.includes(ollamaTagsUrl)) {
+        candidateUrls.push(ollamaTagsUrl);
+      }
     }
     // Cloudflare Workers AI account URLs may expose catalog via /ai/models/search
     if (cleanBase.includes('api.cloudflare.com/client/v4/accounts/') && !cleanBase.includes('models/search')) {
@@ -550,9 +557,9 @@ export class OpenAIProvider extends BaseAIProvider {
         const error: any = await response.json().catch(() => ({}));
         const statusCode = response.status;
         const errMsg = error?.error?.message || response.statusText || `HTTP ${statusCode}`;
-        // Surface 429 / 5xx as retryable
+        // Surface 429 / 5xx with explicit HTTP code so withRetry() catches it reliably
         if (RETRY_STATUS_CODES.has(statusCode)) {
-          throw new Error(`${this.getName()} API error: ${errMsg}`);
+          throw new Error(`${this.getName()} API error (HTTP ${statusCode}): ${errMsg}`);
         }
         throw new Error(`${this.getName()} API error: ${errMsg}`);
       }
@@ -565,21 +572,48 @@ export class OpenAIProvider extends BaseAIProvider {
   async streamComplete(options: CompletionOptions, callbacks: StreamCallbacks): Promise<void> {
     const model = await this.resolveModelName(options.model);
     const request = this.buildRequest({ ...options, model }, true);
-    const endpoint = this.buildEndpoint('/v1/chat/completions');
-    let response: Response;
+    const primaryEndpoint = this.buildEndpoint('/v1/chat/completions');
+    const isAutoFreeLlm = !this.config.baseUrl?.trim() && this.config.apiKey?.trim().startsWith('freellma');
+    const candidateEndpoints = isAutoFreeLlm
+      ? [primaryEndpoint, 'http://localhost:3001/v1/chat/completions']
+      : [primaryEndpoint];
+
+    let response: Response | null = null;
+    let lastEndpoint = primaryEndpoint;
     try {
-      response = await withRetry(() => fetch(endpoint, {
-        method: 'POST',
-        headers: this.getHeaders(),
-        body: JSON.stringify(request),
-        signal: options.signal,
-      }), options.signal);
+      response = await withRetry(async () => {
+        let resp: Response | null = null;
+        for (const ep of candidateEndpoints) {
+          if (options.signal?.aborted) throw new Error('Aborted');
+          lastEndpoint = ep;
+          try {
+            resp = await fetch(ep, {
+              method: 'POST',
+              headers: this.getHeaders(),
+              body: JSON.stringify(request),
+              signal: options.signal,
+            });
+            break;
+          } catch (e: any) {
+            if (options.signal?.aborted || e?.name === 'AbortError') throw e;
+            resp = null;
+          }
+        }
+        if (!resp) {
+          throw new Error(`fetch failed: Could not connect to ${this.getName()} (${lastEndpoint})`);
+        }
+        if (!resp.ok && RETRY_STATUS_CODES.has(resp.status)) {
+          const errJson: any = await resp.json().catch(() => ({}));
+          throw new Error(`${this.getName()} API error (HTTP ${resp.status}): ${errJson?.error?.message || resp.statusText}`);
+        }
+        return resp;
+      }, options.signal);
     } catch (err: any) {
       if (err?.name === 'AbortError' || options.signal?.aborted) {
         callbacks.onError?.(err instanceof Error ? err : new Error('Aborted'));
         return;
       }
-      callbacks.onError?.(new Error(`Could not connect to ${this.getName()} (${endpoint}). Make sure the server is running or update its Base URL in Settings > AI Providers.`));
+      callbacks.onError?.(new Error(err?.message || `Could not connect to ${this.getName()} (${lastEndpoint}). Make sure the server is running or update its Base URL in Settings > AI Providers.`));
       return;
     }
 
@@ -759,7 +793,10 @@ export class OpenAIProvider extends BaseAIProvider {
     const choice = chunk.choices?.[0];
     if (!choice) return;
 
-    const reasoningDelta = (choice.delta as any)?.reasoning_content || (choice.delta as any)?.reasoning;
+    const reasoningDelta =
+      (choice.delta as any)?.reasoning_content ||
+      (choice.delta as any)?.reasoning ||
+      (choice.delta as any)?.thinking;
     if (reasoningDelta) {
       callbacks.onReasoning?.(reasoningDelta);
     }

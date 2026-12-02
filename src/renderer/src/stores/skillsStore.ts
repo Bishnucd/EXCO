@@ -44,7 +44,11 @@ export function getBuiltInSkillCategories(): string[] {
       set.add(s.category.trim());
     }
   }
-  return Array.from(set).sort((a, b) => a.localeCompare(b));
+  return Array.from(set).sort((a, b) => {
+    if (a === 'Popular') return -1;
+    if (b === 'Popular') return 1;
+    return a.localeCompare(b);
+  });
 }
 
 export function parseSkillMarkdown(rawMarkdown: string, fallbackName = 'custom-skill', fallbackCategory = 'Custom'): {

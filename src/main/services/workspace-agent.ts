@@ -704,6 +704,19 @@ export async function runWorkspaceAgent(input: RunWorkspaceAgentInput): Promise<
   }
   const primaryRoot = fsSync.realpathSync(workspacePath);
   const allowedRoots = normalizeAllowedRoots(primaryRoot, workspacePaths);
+  let projectInstructions = '';
+  for (const instrFile of ['AGENTS.md', 'CLAUDE.md']) {
+    const candidatePath = path.join(primaryRoot, instrFile);
+    if (fsSync.existsSync(candidatePath)) {
+      try {
+        const raw = fsSync.readFileSync(candidatePath, 'utf8').trim();
+        if (raw) {
+          projectInstructions = `\nRepository Instructions (${instrFile}):\n${raw.slice(0, 4000)}`;
+          break;
+        }
+      } catch {}
+    }
+  }
 
   let convId = input.conversationId;
   if (!convId || !getConversation(convId)) {
@@ -824,6 +837,7 @@ export async function runWorkspaceAgent(input: RunWorkspaceAgentInput): Promise<
     '5. When all needed actions are complete (or no workspace tools are needed), reply with a clear, concise final Markdown answer referencing exact files and observed command output.',
     '',
     WORKSPACE_ORGANIZATION_PROMPT,
+    projectInstructions,
     buildUniversalSkillsPrompt(typeof prompt === 'string' ? prompt : '', skillContext) || '',
   ].filter(Boolean).join('\n');
 
