@@ -2386,12 +2386,15 @@ async function extractAndPersistProviderModels(provider: AIProvider): Promise<AI
     ]);
 
     const keyAllowsPaid = secret ? await checkKeyPaidAccess(provider.type, secret, resolvedBaseUrl) : false;
+    const isKeylessEndpoint = !secret;
     const fetched = (Array.isArray(rawFetched) ? rawFetched : []).filter(m => {
       if (!m || !m.id) return false;
       if (m.isAvailable === false || m.available === false) return false;
       if (isNonChatUtilityModel(m.id, m.name || '')) return false;
-      const tier = m.tier || inferModelTier(m, hintProfile, secret);
-      if (tier === 'paid' && !keyAllowsPaid) return false;
+      if (!isKeylessEndpoint) {
+        const tier = m.tier || inferModelTier(m, hintProfile, secret);
+        if (tier === 'paid' && !keyAllowsPaid) return false;
+      }
       return true;
     });
 
@@ -2515,14 +2518,17 @@ export function registerProviderHandlers(): void {
 
       const profile = resolveApiKeyProfile(secret, provType);
       const keyAllowsPaid = secret ? await checkKeyPaidAccess(provType, secret, normalizedUrl) : false;
+      const isKeylessEndpoint = !secret;
 
       const accessible = (Array.isArray(fetched) ? fetched : [])
         .filter(m => {
           if (!m || !m.id) return false;
           if (m.isAvailable === false || m.available === false) return false;
           if (isNonChatUtilityModel(m.id, m.name || '')) return false;
-          const tier = m.tier || inferModelTier(m, profile, secret);
-          if (tier === 'paid' && !keyAllowsPaid) return false;
+          if (!isKeylessEndpoint) {
+            const tier = m.tier || inferModelTier(m, profile, secret);
+            if (tier === 'paid' && !keyAllowsPaid) return false;
+          }
           return true;
         })
         .map(m => String(m.id));
