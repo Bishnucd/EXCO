@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Sparkles, X } from 'lucide-react';
 import { cn } from '@shared/utils';
 
 export const ONBOARDING_TOUR_STORAGE_KEY = 'exco:onboarding-tour-completed';
+export const LAST_SEEN_VERSION_STORAGE_KEY = 'exco:last-seen-tour-version';
 
 interface TourStep {
   id: string;
@@ -84,40 +85,92 @@ interface Rect {
   height: number;
 }
 
+/**
+ * Frontend-only "What's New" spotlight steps keyed by app version (e.g. '0.2.5').
+ * On app updates, existing users never see the full 9-step onboarding tour again;
+ * they only see steps listed here for the new version (or nothing if no UI changed).
+ */
+const WHATS_NEW_BY_VERSION: Record<string, TourStep[]> = {};
+
 export function OnboardingTour() {
   const [active, setActive] = useState(false);
+  const [activeSteps, setActiveSteps] = useState<TourStep[]>(TOUR_STEPS);
+  const [whatsNewVersion, setWhatsNewVersion] = useState<string | null>(null);
+  const [appVersion, setAppVersion] = useState<string | null>(null);
   const [stepIndex, setStepIndex] = useState(0);
   const [targetRect, setTargetRect] = useState<Rect | null>(null);
 
   const completeTour = useCallback(() => {
     try {
       localStorage.setItem(ONBOARDING_TOUR_STORAGE_KEY, 'true');
+      if (appVersion) {
+        localStorage.setItem(LAST_SEEN_VERSION_STORAGE_KEY, appVersion);
+      }
     } catch {}
     setActive(false);
-  }, []);
+  }, [appVersion]);
 
   useEffect(() => {
-    const completed = localStorage.getItem(ONBOARDING_TOUR_STORAGE_KEY) === 'true';
+    let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
-    if (!completed) {
-      timer = setTimeout(() => {
-        setStepIndex(0);
-        setActive(true);
-      }, 650);
-    }
+
+    const initTour = async () => {
+      let version: string | null = null;
+      try {
+        const info = await window.exco?.app?.getVersion?.();
+        if (info?.version) version = info.version;
+      } catch {}
+      if (cancelled) return;
+      if (version) setAppVersion(version);
+
+      const completed = localStorage.getItem(ONBOARDING_TOUR_STORAGE_KEY) === 'true';
+      if (!completed) {
+        timer = setTimeout(() => {
+          setActiveSteps(TOUR_STEPS);
+          setWhatsNewVersion(null);
+          setStepIndex(0);
+          setActive(true);
+        }, 650);
+        return;
+      }
+
+      if (version) {
+        const lastSeen = localStorage.getItem(LAST_SEEN_VERSION_STORAGE_KEY);
+        if (lastSeen !== version) {
+          const updates = WHATS_NEW_BY_VERSION[version];
+          if (updates && updates.length > 0) {
+            timer = setTimeout(() => {
+              setActiveSteps(updates);
+              setWhatsNewVersion(version);
+              setStepIndex(0);
+              setActive(true);
+            }, 650);
+          } else {
+            try {
+              localStorage.setItem(LAST_SEEN_VERSION_STORAGE_KEY, version);
+            } catch {}
+          }
+        }
+      }
+    };
+
+    void initTour();
 
     const onStartTour = () => {
+      setActiveSteps(TOUR_STEPS);
+      setWhatsNewVersion(null);
       setStepIndex(0);
       setActive(true);
     };
     window.addEventListener('exco:start-tour', onStartTour);
     return () => {
+      cancelled = true;
       if (timer) clearTimeout(timer);
       window.removeEventListener('exco:start-tour', onStartTour);
     };
   }, []);
 
-  const currentStep = TOUR_STEPS[stepIndex] || TOUR_STEPS[0];
+  const currentStep = activeSteps[stepIndex] || activeSteps[0];
 
   const measureTarget = useCallback(() => {
     if (!active) return;
@@ -165,7 +218,7 @@ export function OnboardingTour() {
         completeTour();
       } else if (e.key === 'ArrowRight' || e.key === 'Enter') {
         e.preventDefault();
-        if (stepIndex >= TOUR_STEPS.length - 1) completeTour();
+        if (stepIndex >= activeSteps.length - 1) completeTour();
         else setStepIndex(s => s + 1);
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
@@ -174,12 +227,12 @@ export function OnboardingTour() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [active, stepIndex, completeTour]);
+  }, [active, activeSteps.length, stepIndex, completeTour]);
 
   if (!active) return null;
 
   const isFirst = stepIndex === 0;
-  const isLast = stepIndex === TOUR_STEPS.length - 1;
+  const isLast = stepIndex >= activeSteps.length - 1;
 
   // Compute tooltip card coordinates safely within viewport
   const cardWidth = 330;
@@ -259,7 +312,7 @@ export function OnboardingTour() {
             <div>
               <h4 className="text-sm font-semibold leading-tight">{currentStep.title}</h4>
               <span className="text-[10px] font-mono text-[rgb(var(--color-foreground-muted))]">
-                Step {stepIndex + 1} of {TOUR_STEPS.length}
+                {whatsNewVersion ? `What's New in v${whatsNewVersion} · ` : ''}Step {stepIndex + 1} of {activeSteps.length}
               </span>
             </div>
           </div>
@@ -279,7 +332,7 @@ export function OnboardingTour() {
 
         {/* Progress Dots */}
         <div className="flex items-center gap-1 pt-0.5">
-          {TOUR_STEPS.map((s, idx) => (
+          {activeSteps.map((s, idx) => (
             <button
               key={s.id}
               type="button"
