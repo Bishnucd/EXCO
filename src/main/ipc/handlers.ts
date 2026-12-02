@@ -136,6 +136,8 @@ import {
   clearModelExhaustion,
   isQuotaOrModelUnavailableError,
   checkKeyPaidAccess,
+  clearKeyPaidAccessCache,
+  markKeyPaidExhausted,
   isNonChatUtilityModel,
   isModelExhausted,
   type RoutedCandidate,
@@ -1191,6 +1193,18 @@ export function registerChatHandlers(): void {
 
           const errStr = err instanceof Error ? err.message : String(err);
           const shortErr = errStr.replace(/\s+/g, ' ').trim().slice(0, 180);
+          const errLower = errStr.toLowerCase();
+          if (
+            errLower.includes('402') ||
+            errLower.includes('insufficient_quota') ||
+            errLower.includes('insufficient balance') ||
+            errLower.includes('credit balance') ||
+            errLower.includes('add credits') ||
+            errLower.includes('payment required')
+          ) {
+            markKeyPaidExhausted(cand.keySecret);
+            invalidateCandidatePoolCache();
+          }
           if (isAuthError(err)) {
             failedAuthKeys.add(cand.keyId);
             markKeyAuthFailed(cand.keyId, errStr);
@@ -2366,14 +2380,24 @@ async function extractAndPersistProviderModels(provider: AIProvider): Promise<AI
       ...(resolvedBaseUrl ? { baseUrl: resolvedBaseUrl } : {}),
     });
 
-    const fetched = await Promise.race<any[]>([
+    const rawFetched = await Promise.race<any[]>([
       instance.listModels(),
       new Promise<any[]>(resolve => setTimeout(() => resolve([]), 4500)),
     ]);
 
-    const modelsToSave = Array.isArray(fetched) && fetched.length > 0 ? fetched : provider.models || [];
+    const keyAllowsPaid = secret ? await checkKeyPaidAccess(provider.type, secret, resolvedBaseUrl) : false;
+    const fetched = (Array.isArray(rawFetched) ? rawFetched : []).filter(m => {
+      if (!m || !m.id) return false;
+      if (m.isAvailable === false || m.available === false) return false;
+      if (isNonChatUtilityModel(m.id, m.name || '')) return false;
+      const tier = m.tier || inferModelTier(m, hintProfile, secret);
+      if (tier === 'paid' && !keyAllowsPaid) return false;
+      return true;
+    });
+
+    const modelsToSave = fetched.length > 0 ? fetched : provider.models || [];
     const baseImproved = !provider.config?.baseUrl && resolvedBaseUrl;
-    if ((Array.isArray(fetched) && fetched.length > 0) || baseImproved) {
+    if (fetched.length > 0 || baseImproved) {
       const updated = updateProvider(provider.id, {
         models: modelsToSave,
         ...(baseImproved ? { config: { ...provider.config, baseUrl: resolvedBaseUrl } } : {}),
@@ -2454,6 +2478,59 @@ export function registerProviderHandlers(): void {
     invalidateCandidatePoolCache();
     providerManager.unregisterProvider(id);
     return deleteProvider(id);
+  });
+
+  ipcMain.handle('providers:preview-models', async (_event, input: { type?: string; baseUrl?: string; apiKey?: string }) => {
+    const rawUrl = (input?.baseUrl || '').trim();
+    const provType = (input?.type || 'custom').trim();
+    const secret = (input?.apiKey || '').trim();
+    const effectiveUrl =
+      rawUrl ||
+      (provType === 'openrouter'
+        ? 'https://openrouter.ai/api'
+        : provType === 'ollama'
+        ? 'http://localhost:11434'
+        : '');
+    if (!effectiveUrl) return { models: [], error: 'Base URL is required' };
+
+    try {
+      const normalizedUrl = /^https?:\/\//i.test(effectiveUrl)
+        ? effectiveUrl
+        : effectiveUrl.startsWith('localhost') || effectiveUrl.startsWith('127.0.0.1')
+        ? `http://${effectiveUrl}`
+        : `https://${effectiveUrl}`;
+
+      const inst = providerManager.getProvider(provType === 'ollama' ? 'ollama' : provType === 'openrouter' ? 'openrouter' : 'custom');
+      if (!inst) return { models: [], error: 'Provider adapter unavailable' };
+
+      inst.updateConfig({
+        apiKey: secret,
+        baseUrl: normalizedUrl,
+      });
+
+      const fetched = await Promise.race<any[]>([
+        inst.listModels(),
+        new Promise<any[]>(resolve => setTimeout(() => resolve([]), 5000)),
+      ]);
+
+      const profile = resolveApiKeyProfile(secret, provType);
+      const keyAllowsPaid = secret ? await checkKeyPaidAccess(provType, secret, normalizedUrl) : false;
+
+      const accessible = (Array.isArray(fetched) ? fetched : [])
+        .filter(m => {
+          if (!m || !m.id) return false;
+          if (m.isAvailable === false || m.available === false) return false;
+          if (isNonChatUtilityModel(m.id, m.name || '')) return false;
+          const tier = m.tier || inferModelTier(m, profile, secret);
+          if (tier === 'paid' && !keyAllowsPaid) return false;
+          return true;
+        })
+        .map(m => String(m.id));
+
+      return { models: Array.from(new Set(accessible)) };
+    } catch (err: any) {
+      return { models: [], error: err?.message || 'Failed to fetch models' };
+    }
   });
 
   ipcMain.handle(IPC_CHANNELS.PROVIDERS_TEST, async (_event, providerId) => {
@@ -3119,6 +3196,8 @@ export function registerApiKeyHandlers(): void {
     }
 
     updateApiKeyValidation(id, valid);
+    clearKeyPaidAccessCache();
+    invalidateCandidatePoolCache();
     return { valid, error: errorMsg };
   });
 }

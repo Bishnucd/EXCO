@@ -156,6 +156,7 @@ const providersApi = {
   delete: createInvoke<string, void>('providers:delete'),
   test: createInvoke<string, { success: boolean; error?: string }>('providers:test'),
   listModels: createInvoke<string | { providerId?: string; keyId?: string; allKeys?: boolean }, AIModel[]>('providers:list-models'),
+  previewModels: createInvoke<{ type?: string; baseUrl?: string; apiKey?: string }, { models: string[]; error?: string }>('providers:preview-models'),
   getUsage: createInvoke<{ keyId?: string } | void, { tokensUsed: number; tokenCap: number | null; requests: number; resetsAt: string | null; source: string }>('providers:get-usage'),
   getDailyBenchmarks: createInvoke<void, { date: string; fetchedAt: number; source: string; telemetryById: Record<string, { contextLength?: number; promptCost?: number; completionCost?: number }> }>('models:fetch-daily-benchmarks'),
 };

@@ -33,6 +33,7 @@ import {
   isAuthError,
   isQuotaOrModelUnavailableError,
   markKeyAuthFailed,
+  markKeyPaidExhausted,
   markModelExhausted,
   clearModelExhaustion,
   routeTurnWithOverviewer,
@@ -945,6 +946,9 @@ export async function runWorkspaceAgent(input: RunWorkspaceAgentInput): Promise<
           errMsgL.includes('insufficient quota') ||
           errMsgL.includes('payment required') ||
           errMsgL.includes('402');
+        if (isBillingExhausted) {
+          markKeyPaidExhausted(cand.keySecret);
+        }
         if (isAuthError(err) || isBillingExhausted) {
           failedAuthKeys.add(cand.keyId);
           markKeyAuthFailed(cand.keyId, errMsg);

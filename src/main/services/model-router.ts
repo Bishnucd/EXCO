@@ -541,7 +541,22 @@ function findMatchingDbProvider(
 }
 
 const keyPaidAccessCache = new Map<string, { allowed: boolean; checkedAt: number }>();
-const KEY_PAID_CACHE_TTL_MS = 90 * 1000;
+const paidExhaustedSecrets = new Map<string, number>();
+const KEY_PAID_CACHE_TTL_MS = 20 * 1000;
+const PAID_EXHAUSTED_TTL_MS = 5 * 60 * 1000;
+
+export function clearKeyPaidAccessCache(): void {
+  keyPaidAccessCache.clear();
+  paidExhaustedSecrets.clear();
+}
+
+export function markKeyPaidExhausted(secret?: string): void {
+  const clean = (secret || '').trim();
+  if (!clean) return;
+  paidExhaustedSecrets.set(clean, Date.now() + PAID_EXHAUSTED_TTL_MS);
+  const cacheKey = `openrouter:${clean.slice(0, 18)}`;
+  keyPaidAccessCache.set(cacheKey, { allowed: false, checkedAt: Date.now() });
+}
 
 export async function checkKeyPaidAccess(
   providerId: string,
@@ -552,6 +567,13 @@ export async function checkKeyPaidAccess(
   const cleanSecret = (secret || '').trim();
   const sLower = cleanSecret.toLowerCase();
   if (!cleanSecret) return false;
+
+  const exhaustedUntilTs = paidExhaustedSecrets.get(cleanSecret);
+  if (exhaustedUntilTs) {
+    if (Date.now() < exhaustedUntilTs) return false;
+    paidExhaustedSecrets.delete(cleanSecret);
+  }
+
   if (
     providerId === 'ollama' ||
     sLower.startsWith('freellma') ||
@@ -565,7 +587,7 @@ export async function checkKeyPaidAccess(
   if (usageData && typeof usageData === 'object') {
     if (usageData.paidAllowed === false || usageData.allowPaid === false) return false;
     if (String(usageData.tier || usageData.plan || '').toLowerCase() === 'free') return false;
-    if (typeof usageData.limit_remaining === 'number' && usageData.limit_remaining <= 0 && usageData.is_free_tier === true) {
+    if (typeof usageData.limit_remaining === 'number' && usageData.limit_remaining <= 0) {
       return false;
     }
     if (typeof usageData.credit_balance === 'number' && usageData.credit_balance <= 0 && usageData.paidAllowed !== true) {
@@ -584,7 +606,7 @@ export async function checkKeyPaidAccess(
         ? `${baseUrl.replace(/\/+$/, '').replace(/\/v1$/, '')}/v1/auth/key`
         : 'https://openrouter.ai/api/v1/auth/key';
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 900);
+      const timer = setTimeout(() => controller.abort(), 2500);
       const resp = await fetch(endpoint, {
         headers: { Authorization: `Bearer ${cleanSecret}` },
         signal: controller.signal,
@@ -593,19 +615,20 @@ export async function checkKeyPaidAccess(
         const json: any = await resp.json().catch(() => null);
         const d = json?.data || json;
         const remaining = d?.limit_remaining;
+        const hasRemaining = remaining === null || remaining === undefined ? true : Number(remaining) > 0;
         const allowed = Boolean(
-          d && (d.is_free_tier === false || (remaining !== null && remaining !== undefined && Number(remaining) > 0))
+          d && hasRemaining && (d.is_free_tier === false || (remaining !== null && remaining !== undefined && Number(remaining) > 0))
         );
         keyPaidAccessCache.set(cacheKey, { allowed, checkedAt: Date.now() });
         return allowed;
       }
-      if (resp.status === 401 || resp.status === 403) {
+      if (resp.status === 401 || resp.status === 403 || resp.status === 402) {
         keyPaidAccessCache.set(cacheKey, { allowed: false, checkedAt: Date.now() });
         return false;
       }
     } catch {}
-    // Do not permanently cache or hide models on transient offline/timeout errors
-    return true;
+    // Strict: do not expose paid models if paid access could not be confirmed
+    return false;
   }
 
   return true;

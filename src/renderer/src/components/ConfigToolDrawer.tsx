@@ -240,6 +240,7 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
   const [editingProviderId, setEditingProviderId] = useState<string | null>(null);
   const [providerError, setProviderError] = useState<string | null>(null);
   const [testingProviderId, setTestingProviderId] = useState<string | null>(null);
+  const [fetchingProviderModels, setFetchingProviderModels] = useState(false);
   const [providerForm, setProviderForm] = useState({
     name: '',
     type: 'custom' as 'custom' | 'openrouter' | 'ollama',
@@ -576,6 +577,44 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
       console.error('Failed to load MCP servers:', error);
     }
   };
+
+  const handleFetchProviderModels = async (silent = false) => {
+    const url = providerForm.baseUrl.trim();
+    if (!url && providerForm.type === 'custom') return;
+    setFetchingProviderModels(true);
+    try {
+      const res = await window.exco.providers.previewModels({
+        type: providerForm.type,
+        baseUrl: url,
+        apiKey: providerForm.apiKey.trim() || undefined,
+      });
+      if (Array.isArray(res?.models) && res.models.length > 0) {
+        setProviderForm(prev => ({ ...prev, modelsText: res.models.join('\n') }));
+        if (!silent) {
+          showNotice('success', `Auto-filled ${res.models.length} accessible models.`);
+        }
+      } else if (!silent) {
+        showNotice('error', res?.error || 'No accessible models returned from endpoint.');
+      }
+    } catch (err) {
+      if (!silent) {
+        showNotice('error', err instanceof Error ? err.message : 'Failed to fetch models');
+      }
+    } finally {
+      setFetchingProviderModels(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!showAddProviderModal) return;
+    const raw = providerForm.baseUrl.trim();
+    if (!/^https?:\/\/[^/\s]+/i.test(raw)) return;
+    if (providerForm.modelsText.trim()) return;
+    const timer = setTimeout(() => {
+      void handleFetchProviderModels(true);
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [showAddProviderModal, providerForm.baseUrl, providerForm.type, providerForm.apiKey]);
 
   const handleSaveProvider = async () => {
     if (!providerForm.name.trim()) return;
@@ -2242,11 +2281,22 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium mb-1">Models (one per line or comma-separated)</label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-sm font-medium">Models (auto-filled from Base URL, or edit)</label>
+                  <button
+                    type="button"
+                    onClick={() => handleFetchProviderModels(false)}
+                    disabled={fetchingProviderModels}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded border border-[rgb(var(--color-border))] hover:bg-[rgb(var(--color-surface-hover))] disabled:opacity-50"
+                  >
+                    <RefreshCw className={cn('w-3 h-3', fetchingProviderModels && 'animate-spin')} />
+                    <span>{fetchingProviderModels ? 'Fetching...' : 'Fetch Models'}</span>
+                  </button>
+                </div>
                 <textarea
                   value={providerForm.modelsText}
                   onChange={e => setProviderForm({ ...providerForm, modelsText: e.target.value })}
-                  placeholder="e.g. gpt-4o, claude-3-5-sonnet, qwen3:latest"
+                  placeholder={fetchingProviderModels ? 'Fetching accessible models from Base URL...' : 'Auto-fills when you enter a Base URL, or paste model IDs'}
                   rows={3}
                   className="w-full text-xs font-mono"
                 />
