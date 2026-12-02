@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.2.5
+
+- **Hybrid Extract Models**:
+  - Preserves manually added models and catalog chat models without wiping them on temporary `429` rate limits, timeouts, or reasoning-token responses.
+  - Only drops and excludes models that return definite billing, access, or missing-model errors (`401`, `402`, `403`, `404`, `$1 minimum`, insufficient credits).
+- **Version-Aware Update Tour**:
+  - The 9-step onboarding tour now runs strictly once for first-time users and will not re-trigger on future app updates; updates only highlight new frontend UI additions when present.
+
 ## v0.2.4
 
 - **9-Step First-Time Onboarding Tour**:
