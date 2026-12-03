@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.2.5
+
+- **Z.AI (`/v4`) & Versioned Base URL Fix**:
+  - Updated `OpenAIProvider.buildEndpoint()` to support any `/vN` versioned Base URL (such as Z.AI's `https://api.z.ai/api/paas/v4`), fixing `404 Not Found` during chat and model extraction.
+- **API Key Resolution & Keyless Provider Guard**:
+  - Skipped keyed providers from `keylessProviders` in `model-router.ts` and added a saved-key fallback before sending requests, fixing `Missing API key` (`runcrate`) and `Authentication parameter not received in Header` (`z-ai`) errors.
+
 ## v0.2.4
 
 - **Preserved Extracted / Ticked Models (Gemini, Z.AI, etc.)**:
