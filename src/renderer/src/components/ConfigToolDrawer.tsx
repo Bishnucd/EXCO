@@ -2639,9 +2639,12 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
           );
         };
 
-        return (
-          <div className="fixed inset-0 bg-black/55 flex items-center justify-center z-50 p-4">
-            <div className="bg-[rgb(var(--color-surface))] border border-[rgb(var(--color-border))] rounded-xl max-w-lg w-full p-5 shadow-2xl flex flex-col max-h-[85vh]">
+        return createPortal(
+          <div className="fixed inset-0 bg-black/60 backdrop-blur-[2px] flex items-center justify-center z-[9999] p-4" onClick={() => setExtractModal(null)}>
+            <div
+              className="bg-[rgb(var(--color-surface))] border border-[rgb(var(--color-border))] rounded-xl max-w-lg w-full p-5 shadow-2xl flex flex-col max-h-[82vh] overflow-hidden"
+              onClick={e => e.stopPropagation()}
+            >
               <div className="flex items-center justify-between gap-2 pb-3 border-b border-[rgb(var(--color-border))]">
                 <div>
                   <h3 className="text-base font-semibold">Select Models — {extractModal.providerName}</h3>
@@ -2733,7 +2736,8 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
                 </button>
               </div>
             </div>
-          </div>
+          </div>,
+          document.body
         );
       })()}
     </div>

@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.2.4
+
+- **Preserved Extracted / Ticked Models (Gemini, Z.AI, etc.)**:
+  - Explicitly extracted and ticked models are now strictly preserved in the chat Model Selector and Auto-router without being re-filtered out, and the Model Selector refreshes immediately after saving.
+- **Full-Layer Extract Models Popup**:
+  - Rendered the **Extract Models** selection popup via a top-level portal (`z-[9999]`) so it never gets clipped by drawers or panels.
+
 ## v0.2.3
 
 - **Live GitHub Skills Sync & 12 Animation Style Skills**:
