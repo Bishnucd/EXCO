@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   Wand2,
   Plus,
@@ -116,6 +116,12 @@ export const SkillsSection: React.FC<SkillsSectionProps> = ({
   showNotice,
 }) => {
   const [skillsState, setSkillsState] = useState(() => loadPersistedSkillsState());
+  const [, setRemoteSyncTick] = useState(0);
+  useEffect(() => {
+    const onUpdated = () => setRemoteSyncTick(t => t + 1);
+    window.addEventListener('exco:skills-updated', onUpdated);
+    return () => window.removeEventListener('exco:skills-updated', onUpdated);
+  }, []);
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [expandedCategories, setExpandedCategories] = useState<Record<string, boolean>>({});

@@ -37,9 +37,39 @@ const BUILT_IN_SKILLS: SkillItem[] = Array.isArray(builtInSkillsRaw)
   ? (builtInSkillsRaw as SkillItem[])
   : [];
 
+let remoteSyncedSkills: SkillItem[] = [];
+
+function getMergedBuiltInSkills(): SkillItem[] {
+  if (remoteSyncedSkills.length === 0) return BUILT_IN_SKILLS;
+  const byId = new Map<string, SkillItem>();
+  for (const s of BUILT_IN_SKILLS) byId.set(s.id, s);
+  for (const r of remoteSyncedSkills) byId.set(r.id, r);
+  return Array.from(byId.values());
+}
+
+export async function hydrateRemoteSkills(): Promise<SkillItem[]> {
+  try {
+    const remote = await (window as any).exco?.skills?.getRemote?.();
+    if (Array.isArray(remote) && remote.length > 0) {
+      remoteSyncedSkills = remote;
+      window.dispatchEvent(new CustomEvent('exco:skills-updated'));
+    }
+  } catch {}
+  return remoteSyncedSkills;
+}
+
+if (typeof window !== 'undefined') {
+  void hydrateRemoteSkills();
+  try {
+    (window as any).exco?.skills?.onRemoteSynced?.(() => {
+      void hydrateRemoteSkills();
+    });
+  } catch {}
+}
+
 export function getBuiltInSkillCategories(): string[] {
   const set = new Set<string>();
-  for (const s of BUILT_IN_SKILLS) {
+  for (const s of getMergedBuiltInSkills()) {
     if (s.category && s.category.trim()) {
       set.add(s.category.trim());
     }
@@ -134,7 +164,7 @@ export function savePersistedSkillsState(state: PersistedSkillsState): void {
 export function getResolvedSkills(state: PersistedSkillsState): Array<SkillItem & { enabled: boolean }> {
   const deletedSet = new Set(state.deletedIds);
   const disabledSet = new Set(state.disabledIds);
-  const combined = [...state.customSkills, ...BUILT_IN_SKILLS];
+  const combined = [...state.customSkills, ...getMergedBuiltInSkills()];
   return combined
     .filter(skill => !deletedSet.has(skill.id))
     .map(skill => ({

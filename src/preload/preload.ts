@@ -353,6 +353,13 @@ const skillsApi = {
   syncState: createInvoke<{ customSkills: any[]; deletedIds: string[]; disabledIds: string[] }, { totalActive: number }>('skills:sync-state'),
   search: createInvoke<{ query: string; category?: string; limit?: number }, any[]>('skills:search'),
   list: createInvoke<void, any[]>('skills:list'),
+  getRemote: createInvoke<void, any[]>('skills:get-remote'),
+  syncRemote: createInvoke<void, { updated: boolean; totalRemote: number; addedOrUpdated: number; commitSha?: string }>('skills:sync-remote'),
+  onRemoteSynced: (callback: (data: { updated: boolean; totalRemote: number; addedOrUpdated: number; commitSha?: string }) => void) => {
+    const handler = (_event: any, data: any) => callback(data);
+    ipcRenderer.on('exco:skills-synced', handler);
+    return () => ipcRenderer.removeListener('exco:skills-synced', handler);
+  },
 };
 
 // ============================================================================

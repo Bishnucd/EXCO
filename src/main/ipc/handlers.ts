@@ -155,6 +155,8 @@ import {
   syncSkillOverrides,
   searchActiveSkills,
   getActiveSkills,
+  getRemoteSyncedSkills,
+  syncRemoteSkillsFromGitHub,
   buildUniversalSkillsPrompt,
 } from '@main/services/skills-registry';
 import {
@@ -4169,6 +4171,30 @@ export function registerSkillHandlers(): void {
       builtIn,
     }));
   });
+
+  ipcMain.handle('skills:get-remote', () => {
+    return getRemoteSyncedSkills();
+  });
+
+  const runRemoteSkillsSync = async () => {
+    const res = await syncRemoteSkillsFromGitHub();
+    if (res.updated || res.addedOrUpdated > 0) {
+      sendToRenderer('exco:skills-synced', res);
+    }
+    return res;
+  };
+
+  ipcMain.handle('skills:sync-remote', async () => {
+    return await runRemoteSkillsSync();
+  });
+
+  // Live background sync from Bishnucd/free-ai-skills on startup and every 30 minutes
+  setTimeout(() => {
+    void runRemoteSkillsSync();
+  }, 3000);
+  setInterval(() => {
+    void runRemoteSkillsSync();
+  }, 30 * 60_000);
 }
 
 // ============================================================================
