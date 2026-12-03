@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.2.3
+
+- **Live GitHub Skills Sync & 12 Animation Style Skills**:
+  - Added all 12 animation video-style skills (`bean-stickman-3d`, `chalk-pavement-3d`, `editorial-ink-graphic`, `full-3d-cinematic-drama`, `lego-brickfilm-3d`, `lineless-flat-vector`, `pixelated-3d-hud`, `realistic-3d-humans`, `roblox-3d`, `shadow-puppet-theatre`, `watercolor-cutout`, `western-motion-comic`) from `Bishnucd/free-ai-skills`.
+  - Added incremental background GitHub sync so new and updated skills from `Bishnucd/free-ai-skills` pull automatically without requiring an app update.
+- **AI Providers Models Dropdown**:
+  - Every AI Provider card now includes a collapsible **Models** dropdown with tick-box multi-delete, single-model delete, and inline model adding.
+- **Chat Reliability, Clipboard & Prompt Editing**:
+  - Fixed system clipboard copy across Chat, Work Mode, and Voice Transcript cards using native Electron `clipboard.writeText()`.
+  - Stripped leaked reasoning/thinking blocks and CoT planning preambles (such as `aion-labs/aion-3.5-mini`) from visible responses.
+  - Added **Copy**, **Edit**, and **`← / →`** Back/Forward version navigation on sent user messages.
+
 ## v0.2.2
 
 - **Extract Models Selection Popup (All Providers)**:
