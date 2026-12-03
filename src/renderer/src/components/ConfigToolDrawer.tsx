@@ -249,6 +249,9 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
     saving: boolean;
   } | null>(null);
   const [fetchingProviderModels, setFetchingProviderModels] = useState(false);
+  const [expandedProviderModels, setExpandedProviderModels] = useState<Record<string, boolean>>({});
+  const [providerModelTicks, setProviderModelTicks] = useState<Record<string, Record<string, boolean>>>({});
+  const [providerNewModelText, setProviderNewModelText] = useState<Record<string, string>>({});
   const [providerForm, setProviderForm] = useState({
     name: '',
     type: 'custom' as 'custom' | 'openrouter' | 'ollama',
@@ -2098,17 +2101,74 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
             const ProviderIcon = visuals.Icon;
             const endpointUrl = provider.config?.baseUrl || (provider.type === 'ollama' ? 'http://localhost:11434' : provider.type === 'openrouter' ? 'https://openrouter.ai/api/v1' : '');
 
+            const savedModels = Array.isArray(provider.models) ? provider.models : [];
+            const isModelsOpen = Boolean(expandedProviderModels[provider.id]);
+            const ticks = providerModelTicks[provider.id] || {};
+            const tickedCount = savedModels.filter((m: any) => ticks[m.id]).length;
+            const allTicked = savedModels.length > 0 && savedModels.every((m: any) => ticks[m.id]);
+            const newModelDraft = providerNewModelText[provider.id] || '';
+
+            const persistProviderModelsList = async (nextList: any[], noticeText: string) => {
+              await window.exco.providers.saveExtractedModels({
+                providerId: provider.id,
+                models: nextList,
+              });
+              await loadProviders();
+              window.dispatchEvent(new CustomEvent('exco:keys-updated'));
+              showNotice('success', noticeText);
+            };
+
+            const handleAddModelsInline = async () => {
+              const ids = newModelDraft
+                .split(/[\n,]+/)
+                .map(s => s.trim())
+                .filter(Boolean);
+              if (ids.length === 0) return;
+              const existingIds = new Set(savedModels.map((m: any) => m.id));
+              const additions = ids
+                .filter(id => !existingIds.has(id))
+                .map(id => ({
+                  id,
+                  name: id,
+                  providerId: provider.id,
+                  contextWindow: 128000,
+                  maxOutputTokens: 8192,
+                  supportsVision: false,
+                  supportsTools: true,
+                  supportsStreaming: true,
+                  supportsReasoning: false,
+                  tier: id.toLowerCase().includes(':free') || provider.type === 'ollama' ? 'free' : 'paid',
+                  isAvailable: true,
+                  capabilities: {
+                    chat: true,
+                    completion: true,
+                    embedding: false,
+                    imageGeneration: false,
+                    audioTranscription: false,
+                  },
+                }));
+              if (additions.length === 0) {
+                setProviderNewModelText(prev => ({ ...prev, [provider.id]: '' }));
+                return;
+              }
+              setProviderNewModelText(prev => ({ ...prev, [provider.id]: '' }));
+              await persistProviderModelsList(
+                [...savedModels, ...additions],
+                `${provider.name}: added ${additions.length} model(s).`
+              );
+            };
+
             return (
               <div
                 key={provider.id}
                 className={cn(
-                  'p-4 rounded-lg border transition-colors',
-                  'flex items-center justify-between gap-4',
+                  'p-4 rounded-lg border transition-colors space-y-3',
                   provider.enabled
                     ? 'bg-[rgb(var(--color-surface))] border-[rgb(var(--color-border))]'
                     : 'bg-[rgb(var(--color-surface-hover))] border-[rgb(var(--color-border))] opacity-60'
                 )}
               >
+                <div className="flex items-center justify-between gap-4">
                 <div className="flex items-center gap-3 flex-1 min-w-0">
                   <div className={cn('w-10 h-10 rounded-lg flex items-center justify-center flex-shrink-0', visuals.iconClass)}>
                     <ProviderIcon className="w-5 h-5" />
@@ -2125,9 +2185,25 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
                         {endpointUrl}
                       </p>
                     )}
-                    <p className="text-xs text-[rgb(var(--color-foreground-muted))] mt-0.5">
-                      {provider.enabled ? 'Enabled' : 'Disabled'} · {provider.models?.length || 0} models
-                    </p>
+                    <div className="flex items-center gap-2 mt-0.5">
+                      <span className="text-xs text-[rgb(var(--color-foreground-muted))]">
+                        {provider.enabled ? 'Enabled' : 'Disabled'} ·
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedProviderModels(prev => ({
+                            ...prev,
+                            [provider.id]: !prev[provider.id],
+                          }))
+                        }
+                        className="inline-flex items-center gap-1 text-xs font-medium text-[rgb(var(--color-accent-ink))] hover:underline"
+                        title="Show, select, delete, or add models"
+                      >
+                        <span>{savedModels.length} models</span>
+                        {isModelsOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
                   </div>
                 </div>
 
@@ -2221,6 +2297,134 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
                     {confirmTargetId === `provider:${provider.id}` ? 'Confirm' : <Trash2 className="w-4 h-4" />}
                   </button>
                 </div>
+                </div>
+
+                {isModelsOpen && (
+                  <div className="pt-3 border-t border-[rgb(var(--color-border))] space-y-2.5">
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={newModelDraft}
+                        onChange={e => setProviderNewModelText(prev => ({ ...prev, [provider.id]: e.target.value }))}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void handleAddModelsInline();
+                          }
+                        }}
+                        placeholder="Add model ID (or comma-separated)..."
+                        className="flex-1 px-2.5 py-1.5 text-xs font-mono rounded-lg border border-[rgb(var(--color-border))] bg-[rgb(var(--color-background))]"
+                      />
+                      <button
+                        type="button"
+                        disabled={!newModelDraft.trim()}
+                        onClick={() => void handleAddModelsInline()}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg bg-[rgb(var(--color-primary))] text-[rgb(var(--color-primary-foreground))] hover:bg-[rgb(var(--color-primary-hover))] disabled:opacity-45"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add</span>
+                      </button>
+                    </div>
+
+                    {savedModels.length === 0 ? (
+                      <p className="text-xs text-[rgb(var(--color-foreground-muted))] py-2">
+                        No models saved. Click <b>Extract Models</b> or add a model ID above.
+                      </p>
+                    ) : (
+                      <>
+                        <div className="flex items-center justify-between text-xs px-1">
+                          <label className="flex items-center gap-2 cursor-pointer font-medium">
+                            <input
+                              type="checkbox"
+                              checked={allTicked}
+                              onChange={e => {
+                                const checked = e.target.checked;
+                                const nextTicks: Record<string, boolean> = {};
+                                for (const m of savedModels) nextTicks[m.id] = checked;
+                                setProviderModelTicks(prev => ({ ...prev, [provider.id]: nextTicks }));
+                              }}
+                            />
+                            <span>Select All ({tickedCount}/{savedModels.length})</span>
+                          </label>
+                          {tickedCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const remaining = savedModels.filter((m: any) => !ticks[m.id]);
+                                setProviderModelTicks(prev => ({ ...prev, [provider.id]: {} }));
+                                await persistProviderModelsList(
+                                  remaining,
+                                  `${provider.name}: deleted ${tickedCount} selected model(s).`
+                                );
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded border border-red-500/40 text-red-500 hover:bg-red-500/10"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Delete Selected ({tickedCount})</span>
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="max-h-56 overflow-y-auto space-y-1 pr-1">
+                          {savedModels.map((m: any) => {
+                            const isTicked = Boolean(ticks[m.id]);
+                            const isFreeModel = m.tier === 'free' || String(m.id).toLowerCase().includes(':free');
+                            return (
+                              <div
+                                key={m.id}
+                                className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-[rgb(var(--color-border))]/60 bg-[rgb(var(--color-background))]/50 text-xs"
+                              >
+                                <label className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={isTicked}
+                                    onChange={e => {
+                                      const val = e.target.checked;
+                                      setProviderModelTicks(prev => ({
+                                        ...prev,
+                                        [provider.id]: { ...(prev[provider.id] || {}), [m.id]: val },
+                                      }));
+                                    }}
+                                  />
+                                  <span className="truncate font-mono text-[11px]" title={m.id}>
+                                    {m.name && m.name !== m.id ? `${m.name} (${m.id})` : m.id}
+                                  </span>
+                                  <span
+                                    className={cn(
+                                      'px-1.5 py-0.2 rounded text-[10px] font-semibold flex-shrink-0',
+                                      isFreeModel ? 'bg-emerald-500/15 text-emerald-500' : 'bg-amber-500/15 text-amber-500'
+                                    )}
+                                  >
+                                    {isFreeModel ? 'Free' : 'Paid'}
+                                  </span>
+                                </label>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const remaining = savedModels.filter((item: any) => item.id !== m.id);
+                                    setProviderModelTicks(prev => {
+                                      const nextProv = { ...(prev[provider.id] || {}) };
+                                      delete nextProv[m.id];
+                                      return { ...prev, [provider.id]: nextProv };
+                                    });
+                                    await persistProviderModelsList(
+                                      remaining,
+                                      `${provider.name}: removed "${m.id}".`
+                                    );
+                                  }}
+                                  className="p-1 rounded text-[rgb(var(--color-foreground-muted))] hover:text-red-500 hover:bg-red-500/10 flex-shrink-0"
+                                  title={`Delete ${m.id}`}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })}
@@ -2511,6 +2715,7 @@ export function ConfigToolDrawer({ activeTool, onClose }: ConfigToolDrawerProps)
                         models: chosen,
                       });
                       await loadProviders();
+                      setExpandedProviderModels(prev => ({ ...prev, [extractModal.providerId]: true }));
                       window.dispatchEvent(new CustomEvent('exco:keys-updated'));
                       showNotice(
                         'success',
