@@ -932,7 +932,8 @@ const WorkMode: React.FC = () => {
       typeof content === 'string'
         ? content
         : content.map(p => (p.type === 'text' ? p.text : p.fileData ? `[File: ${p.fileData.name}]` : '')).filter(Boolean).join('\n');
-    navigator.clipboard.writeText(text);
+    window.exco?.app?.copyToClipboard?.(text);
+    navigator.clipboard?.writeText?.(text).catch(() => {});
     setCopiedMessageId(msgId);
     setTimeout(() => setCopiedMessageId(null), 2000);
   };

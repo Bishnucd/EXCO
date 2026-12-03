@@ -3,7 +3,7 @@
  * Main process IPC channel handlers with validation and error handling
  */
 
-import { ipcMain, dialog, app, shell, BrowserWindow } from 'electron';
+import { ipcMain, dialog, app, shell, BrowserWindow, clipboard } from 'electron';
 import {
   KOKORO_TOP_10_VOICES,
   synthesizeWithKokoro,
@@ -110,6 +110,7 @@ import {
   resolveApiKeyProfile,
   inferModelTier,
   isOpenRouterFreeModel,
+  stripLeakedReasoning,
   computeModelBenchmarks,
   scoreModelForWorkflowCategory,
   type ModelCategory,
@@ -726,6 +727,15 @@ export function registerAppHandlers(): void {
     return true;
   });
 
+  ipcMain.handle('app:copy-to-clipboard', async (_event, rawText: string) => {
+    try {
+      clipboard.writeText(String(rawText ?? ''));
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
   const clearAllLocalData = async (): Promise<void> => {
     try {
       const keys = getApiKeys();
@@ -1239,11 +1249,11 @@ export function registerChatHandlers(): void {
               systemPrompt: universalSkillSystem,
               signal: attemptCtrl.signal,
             });
-            assistantContent = response.content || '';
+            assistantContent = stripLeakedReasoning(response.content || '');
             tokens = response.usage;
             finalModelId = response.model || cand.modelId;
           } else {
-            assistantContent = streamedContent;
+            assistantContent = stripLeakedReasoning(streamedContent);
             tokens = streamedUsage;
           }
 

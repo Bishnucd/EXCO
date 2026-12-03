@@ -51,7 +51,9 @@ export const VoiceTranscriptCard: React.FC<VoiceTranscriptCardProps> = ({
       const who = entry.role === 'user' ? 'You' : `EXCO${entry.modelId ? ` (${entry.modelId})` : ''}`;
       return `[${new Date(entry.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}] ${who}: ${entry.text}`;
     });
-    navigator.clipboard.writeText(lines.join('\n\n'));
+    const joined = lines.join('\n\n');
+    window.exco?.app?.copyToClipboard?.(joined);
+    navigator.clipboard?.writeText?.(joined).catch(() => {});
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };

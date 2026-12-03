@@ -944,6 +944,59 @@ const HINT_PROFILES: Array<{ keywords: string[]; profile: ApiKeyProfile }> = [
 /**
  * Returns true if a model entry belongs to OpenRouter's free catalog (":free" or $0 prompt/completion pricing).
  */
+/**
+ * Strips leaked reasoning/thinking blocks (<think>, <thinking>, <reasoning>, <thought>,
+ * unmatched closing tags, or leaked planning preambles like Analysis:/Rough outline of response:)
+ * so only the clean user-facing response is shown.
+ */
+export function stripLeakedReasoning(raw: string): string {
+  if (!raw || typeof raw !== 'string') return raw || '';
+  let text = raw;
+
+  // 1. Remove paired reasoning tags
+  text = text.replace(/<(think|thinking|reasoning|thought)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+
+  // 2. If an unmatched closing tag appears (model started reasoning without opening tag), drop everything up to it
+  const closingMatch = text.match(/<\/(think|thinking|reasoning|thought)>/i);
+  if (closingMatch && closingMatch.index !== undefined) {
+    text = text.slice(closingMatch.index + closingMatch[0].length);
+  }
+
+  // 3. Remove unclosed trailing opening tag if streaming hasn't closed it yet
+  const openMatch = text.match(/<(think|thinking|reasoning|thought)\b[^>]*>/i);
+  if (openMatch && openMatch.index !== undefined) {
+    const before = text.slice(0, openMatch.index).trim();
+    if (before.length > 0) {
+      text = before;
+    } else {
+      return '';
+    }
+  }
+
+  // 4. Strip Aion / CoT leaked planning preamble when followed by a clean final reply
+  const trimmed = text.trim();
+  const hasLeakedCoT =
+    /^,?\s*and the response starts with\b/i.test(trimmed) ||
+    (/^(?:My reasoning process|The user has sent|Analysis:|Rough outline of response:)/im.test(trimmed) &&
+      /(?:Rough outline of response:|The response will open with\b|Response:\s*["'])/i.test(trimmed));
+
+  if (hasLeakedCoT) {
+    const markerMatch = trimmed.match(/(?:The response will open with[^.\n]*\.|That's the structure\.\s*Let me write[^.\n]*\.)\s*\n+([\s\S]+)$/i);
+    if (markerMatch && markerMatch[1]?.trim()) {
+      return markerMatch[1].trim();
+    }
+    const paragraphs = trimmed.split(/\n{2,}/).map(p => p.trim()).filter(Boolean);
+    if (paragraphs.length > 1) {
+      const last = paragraphs[paragraphs.length - 1];
+      if (!/^(Analysis:|Rough outline|Reasoning:|Hmm,|My reasoning|The user has sent|So my output)/i.test(last)) {
+        return last;
+      }
+    }
+  }
+
+  return text.trimStart();
+}
+
 export function isOpenRouterFreeModel(model: {
   id?: string;
   model?: string;

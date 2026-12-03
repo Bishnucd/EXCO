@@ -54,6 +54,7 @@ import {
   getProviderDisplayName,
   WORKFLOW_CATEGORIES,
   parseVoiceSession,
+  stripLeakedReasoning,
   type ModelCategory,
   type WorkflowSelection,
 } from '@shared/utils';
@@ -184,11 +185,15 @@ const ChatbotMode: React.FC = () => {
         tokens?: Message['tokens'];
         failoverNote?: string;
         errorsFaced?: string[];
+        userContent?: string | any[];
+        userMessageId?: string;
         createdAt: number;
       }>
     >
   >({});
   const [activeVersionIndex, setActiveVersionIndex] = useState<Record<string, number>>({});
+  const [editingUserMessageId, setEditingUserMessageId] = useState<string | null>(null);
+  const [editingUserText, setEditingUserText] = useState<string>('');
 
   useEffect(() => {
     if (!openModelInfoId && !openFailoverInfoId) return;
@@ -1151,18 +1156,25 @@ const ChatbotMode: React.FC = () => {
       persistVersions(conversationId, messageVersions, nextActiveIdx);
     }
     setMessages(prev =>
-      prev.map(m =>
-        m.id === messageId
-          ? {
-              ...m,
-              content: targetVer.content,
-              status: targetVer.status,
-              modelId: targetVer.modelId,
-              providerId: targetVer.providerId,
-              tokens: targetVer.tokens,
-            }
-          : m
-      )
+      prev.map(m => {
+        if (m.id === messageId) {
+          return {
+            ...m,
+            content: targetVer.content,
+            status: targetVer.status,
+            modelId: targetVer.modelId,
+            providerId: targetVer.providerId,
+            tokens: targetVer.tokens,
+          };
+        }
+        if (targetVer.userMessageId && m.id === targetVer.userMessageId && targetVer.userContent !== undefined) {
+          return {
+            ...m,
+            content: targetVer.userContent,
+          };
+        }
+        return m;
+      })
     );
     if (targetVer.failoverNote) {
       setFailoverNotes(prev => ({ ...prev, [messageId]: targetVer.failoverNote! }));
@@ -1181,6 +1193,181 @@ const ChatbotMode: React.FC = () => {
         delete copy[messageId];
         return copy;
       });
+    }
+  };
+
+  const handleEditAndResend = async (userMsgId: string, editedText: string) => {
+    const trimmed = editedText.trim();
+    if (!conversationId || !trimmed || loading || streaming) return;
+    const uIdx = messages.findIndex(m => m.id === userMsgId);
+    if (uIdx === -1) return;
+    const userMsg = messages[uIdx];
+
+    let assistantMsg: Message | null = null;
+    for (let i = uIdx + 1; i < messages.length; i++) {
+      if (messages[i].role === 'assistant') {
+        assistantMsg = messages[i];
+        break;
+      }
+      if (messages[i].role === 'user') break;
+    }
+
+    setEditingUserMessageId(null);
+    setEditingUserText('');
+
+    if (!assistantMsg) {
+      setMessages(prev => prev.map(m => (m.id === userMsgId ? { ...m, content: trimmed } : m)));
+      return;
+    }
+
+    const messageId = assistantMsg.id;
+    const existingVersions = (
+      messageVersions[messageId] || [
+        {
+          content: assistantMsg.content,
+          status: assistantMsg.status,
+          modelId: assistantMsg.modelId,
+          providerId: assistantMsg.providerId,
+          tokens: assistantMsg.tokens,
+          failoverNote: failoverNotes[messageId],
+          errorsFaced: errorsFacedByMsgId[messageId],
+          userContent: userMsg.content,
+          userMessageId: userMsg.id,
+          createdAt: assistantMsg.createdAt || Date.now(),
+        },
+      ]
+    ).map(v => ({
+      ...v,
+      userContent: v.userContent !== undefined ? v.userContent : userMsg.content,
+      userMessageId: v.userMessageId || userMsg.id,
+    }));
+
+    const reqToken = ++activeRequestTokenRef.current;
+    const activeKey = apiKeys.find((k: any) => k.id === selectedKeyId) || apiKeys[0];
+    const targetModelId = selectedModel === 'category-best' ? undefined : selectedModel;
+
+    setLoading(true);
+    setStreamingContent('');
+    setLiveRoutingStatus('Sending edited prompt...');
+    setMessages(prev =>
+      prev.map(m => {
+        if (m.id === userMsgId) return { ...m, content: trimmed };
+        if (m.id === messageId) return { ...m, content: '', status: 'streaming' as const };
+        return m;
+      })
+    );
+
+    try {
+      let newAssistant: Message | null = null;
+      let newFailoverNote: string | undefined;
+      let newErrorsFaced: string[] = [];
+
+      if (chatFolders.length > 0) {
+        const runId = `work-edit-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        activeWorkRunIdRef.current = runId;
+        setLiveSteps([]);
+        const workResult = await window.exco.work.runAgent({
+          runId,
+          conversationId,
+          workspacePath: chatFolders[0].path,
+          workspacePaths: chatFolders.map(f => f.path),
+          prompt: trimmed,
+          keyId: activeKey?.id,
+          modelId: targetModelId,
+          providerId: activeKey?.providerId,
+          preferredFailover: true,
+          workflowMode,
+          accessLevel,
+          skillContext: buildActiveSkillContext(trimmed),
+          skipUserMessage: true,
+          replaceAssistantMessageId: messageId,
+        });
+        if (activeRequestTokenRef.current !== reqToken) return;
+        newAssistant = workResult?.assistantMessage || null;
+        newFailoverNote = (workResult as any)?.failoverNote;
+        newErrorsFaced = Array.isArray((workResult as any)?.errorsFaced) ? (workResult as any).errorsFaced : [];
+      } else {
+        const result = await window.exco.chat.sendMessage({
+          conversationId,
+          content: trimmed,
+          providerId: activeKey?.providerId || 'custom',
+          keyId: activeKey?.id,
+          modelId: targetModelId,
+          preferredFailover: true,
+          workflowMode,
+          skillContext: buildActiveSkillContext(trimmed),
+          skipUserMessage: true,
+          replaceAssistantMessageId: messageId,
+        });
+        if (activeRequestTokenRef.current !== reqToken || result?.aborted) return;
+        newAssistant = result?.assistantMessage || null;
+        newFailoverNote = (result as any)?.failoverNote || pendingFailoverNoteRef.current || undefined;
+        newErrorsFaced = Array.isArray((result as any)?.errorsFaced) ? (result as any).errorsFaced : [];
+        pendingFailoverNoteRef.current = null;
+      }
+
+      if (newAssistant) {
+        const nextVersion = {
+          content: newAssistant.content,
+          status: newAssistant.status,
+          modelId: newAssistant.modelId,
+          providerId: newAssistant.providerId,
+          tokens: newAssistant.tokens,
+          failoverNote: newFailoverNote,
+          errorsFaced: newErrorsFaced,
+          userContent: trimmed,
+          userMessageId: userMsg.id,
+          createdAt: Date.now(),
+        };
+        const updatedVersionsList = [...existingVersions, nextVersion];
+        const nextVersionsMap = { ...messageVersions, [messageId]: updatedVersionsList };
+        const nextActiveMap = { ...activeVersionIndex, [messageId]: updatedVersionsList.length - 1 };
+        setMessageVersions(nextVersionsMap);
+        setActiveVersionIndex(nextActiveMap);
+        persistVersions(conversationId, nextVersionsMap, nextActiveMap);
+
+        setMessages(prev =>
+          prev.map(msg =>
+            msg.id === messageId
+              ? {
+                  ...msg,
+                  content: newAssistant!.content,
+                  status: newAssistant!.status,
+                  modelId: newAssistant!.modelId,
+                  providerId: newAssistant!.providerId,
+                  tokens: newAssistant!.tokens,
+                }
+              : msg
+          )
+        );
+      }
+    } catch (error) {
+      if (activeRequestTokenRef.current !== reqToken) return;
+      const errText = error instanceof Error ? error.message : 'Failed to send edited prompt';
+      const errVersion = {
+        content: `Error generating response: ${errText}`,
+        status: 'error' as const,
+        modelId: assistantMsg.modelId,
+        providerId: assistantMsg.providerId,
+        userContent: trimmed,
+        userMessageId: userMsg.id,
+        createdAt: Date.now(),
+      };
+      const updatedVersionsList = [...existingVersions, errVersion];
+      const nextVersionsMap = { ...messageVersions, [messageId]: updatedVersionsList };
+      const nextActiveMap = { ...activeVersionIndex, [messageId]: updatedVersionsList.length - 1 };
+      setMessageVersions(nextVersionsMap);
+      setActiveVersionIndex(nextActiveMap);
+      persistVersions(conversationId, nextVersionsMap, nextActiveMap);
+      setMessages(prev =>
+        prev.map(msg => (msg.id === messageId ? { ...msg, content: errVersion.content, status: 'error' as const } : msg))
+      );
+    } finally {
+      if (activeRequestTokenRef.current === reqToken) {
+        setLoading(false);
+        setStreamingContent('');
+        setLiveRoutingStatus('');
+      }
     }
   };
 
@@ -1548,13 +1735,14 @@ const ChatbotMode: React.FC = () => {
 
   const renderMessageContent = (content: string | any[]) => {
     if (typeof content === 'string') {
-      return <div dangerouslySetInnerHTML={{ __html: sanitizeHtml(marked.parse(content) as string) }} className="prose prose-slate dark:prose-invert max-w-none" />;
+      const cleaned = stripLeakedReasoning(content);
+      return <div dangerouslySetInnerHTML={{ __html: sanitizeHtml(marked.parse(cleaned) as string) }} className="prose prose-slate dark:prose-invert max-w-none" />;
     }
     return (
       <div className="space-y-2">
         {content.map((part, i) => (
           <div key={i} className="prose prose-slate dark:prose-invert max-w-none">
-            {part.type === 'text' && part.text && <div dangerouslySetInnerHTML={{ __html: sanitizeHtml(marked.parse(part.text) as string) }} />}
+            {part.type === 'text' && part.text && <div dangerouslySetInnerHTML={{ __html: sanitizeHtml(marked.parse(stripLeakedReasoning(part.text)) as string) }} />}
             {part.type === 'image' && part.imageUrl && (
               <img src={part.imageUrl} alt="Attachment" className="max-w-full h-auto rounded-lg" />
             )}
@@ -1570,9 +1758,21 @@ const ChatbotMode: React.FC = () => {
     );
   };
 
+  const extractPlainText = (content: string | any[]): string => {
+    if (typeof content === 'string') return stripLeakedReasoning(content);
+    if (Array.isArray(content)) {
+      return content
+        .map(p => (p?.type === 'text' ? stripLeakedReasoning(p.text || '') : p?.fileData?.name ? `[File: ${p.fileData.name}]` : ''))
+        .filter(Boolean)
+        .join('\n');
+    }
+    return String(content ?? '');
+  };
+
   const handleCopyMessage = (id: string, content: string | any[]) => {
-    const text = typeof content === 'string' ? content : JSON.stringify(content);
-    navigator.clipboard.writeText(text);
+    const text = extractPlainText(content);
+    window.exco?.app?.copyToClipboard?.(text);
+    navigator.clipboard?.writeText?.(text).catch(() => {});
     setCopiedMessageId(id);
     setTimeout(() => {
       setCopiedMessageId(prev => (prev === id ? null : prev));
@@ -1722,10 +1922,30 @@ const ChatbotMode: React.FC = () => {
             }
 
             if (message.role === 'user') {
+              const uIdx = messages.findIndex(m => m.id === message.id);
+              let pairedAssistantId: string | null = null;
+              if (uIdx !== -1) {
+                for (let j = uIdx + 1; j < messages.length; j++) {
+                  if (messages[j].role === 'assistant') {
+                    pairedAssistantId = messages[j].id;
+                    break;
+                  }
+                  if (messages[j].role === 'user') break;
+                }
+              }
+              const pairedVersions = pairedAssistantId ? messageVersions[pairedAssistantId] : undefined;
+              const hasUserEditHistory = Boolean(
+                pairedVersions && pairedVersions.length > 1 && pairedVersions.some(v => v.userContent !== undefined)
+              );
+              const isEditingThis = editingUserMessageId === message.id;
+
               return (
                 <div key={message.id} className="group flex flex-col items-end">
                   <div
-                    className="relative overflow-hidden message-bubble user max-w-[78%] shadow-sm border border-transparent"
+                    className={cn(
+                      'relative overflow-hidden message-bubble user shadow-sm border border-transparent',
+                      isEditingThis ? 'w-full max-w-[85%]' : 'max-w-[78%]'
+                    )}
                     style={getSegmentStyle(userBubble)}
                   >
                     <VisualOverlay
@@ -1738,10 +1958,56 @@ const ChatbotMode: React.FC = () => {
                       bgImageFit={userBubble?.bgImageFit}
                     />
                     <div className="relative z-10 message-content text-left">
-                      {renderMessageContent(message.content)}
+                      {isEditingThis ? (
+                        <div className="space-y-2">
+                          <textarea
+                            value={editingUserText}
+                            onChange={e => setEditingUserText(e.target.value)}
+                            onKeyDown={e => {
+                              if (e.key === 'Enter' && !e.shiftKey) {
+                                e.preventDefault();
+                                void handleEditAndResend(message.id, editingUserText);
+                              } else if (e.key === 'Escape') {
+                                setEditingUserMessageId(null);
+                                setEditingUserText('');
+                              }
+                            }}
+                            rows={3}
+                            autoFocus
+                            className="w-full rounded-lg border border-[rgb(var(--color-border))] bg-[rgb(var(--color-background))] text-[rgb(var(--color-foreground))] px-3 py-2 text-sm resize-y"
+                          />
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingUserMessageId(null);
+                                setEditingUserText('');
+                              }}
+                              className="px-2.5 py-1 text-xs rounded-md border border-[rgb(var(--color-border))] bg-[rgb(var(--color-surface))] text-[rgb(var(--color-foreground))] hover:bg-[rgb(var(--color-surface-hover))]"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!editingUserText.trim() || loading || streaming}
+                              onClick={() => void handleEditAndResend(message.id, editingUserText)}
+                              className="px-3 py-1 text-xs font-semibold rounded-md bg-[rgb(var(--color-primary))] text-[rgb(var(--color-primary-foreground))] hover:bg-[rgb(var(--color-primary-hover))] disabled:opacity-50"
+                            >
+                              Save & Send
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        renderMessageContent(message.content)
+                      )}
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5 mt-1 pr-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                  <div
+                    className={cn(
+                      'flex items-center gap-1.5 mt-1 pr-2 transition-opacity',
+                      hasUserEditHistory ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                    )}
+                  >
                     <button
                       type="button"
                       onClick={() => handleCopyMessage(message.id, message.content)}
@@ -1750,6 +2016,44 @@ const ChatbotMode: React.FC = () => {
                     >
                       {copiedMessageId === message.id ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
                     </button>
+                    {!loading && !streaming && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingUserMessageId(message.id);
+                          setEditingUserText(extractPlainText(message.content));
+                        }}
+                        className="p-1 rounded hover:bg-[rgb(var(--color-surface-hover))] transition-colors text-[rgb(var(--color-foreground-muted))]"
+                        title="Edit message"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {hasUserEditHistory && pairedAssistantId && pairedVersions && (
+                      <div className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded-md border border-[rgb(var(--color-border))] bg-[rgb(var(--color-surface))]/60 text-[11px] text-[rgb(var(--color-foreground-muted))]">
+                        <button
+                          type="button"
+                          onClick={() => handleSwitchMessageVersion(pairedAssistantId!, -1)}
+                          disabled={(activeVersionIndex[pairedAssistantId] ?? (pairedVersions.length - 1)) <= 0}
+                          className="p-0.5 rounded hover:bg-[rgb(var(--color-surface-hover))] disabled:opacity-35 disabled:cursor-not-allowed"
+                          title="Previous edit"
+                        >
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                        </button>
+                        <span className="px-1 font-mono text-[10px]">
+                          {(activeVersionIndex[pairedAssistantId] ?? (pairedVersions.length - 1)) + 1} / {pairedVersions.length}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleSwitchMessageVersion(pairedAssistantId!, 1)}
+                          disabled={(activeVersionIndex[pairedAssistantId] ?? (pairedVersions.length - 1)) >= pairedVersions.length - 1}
+                          className="p-0.5 rounded hover:bg-[rgb(var(--color-surface-hover))] disabled:opacity-35 disabled:cursor-not-allowed"
+                          title="Next edit"
+                        >
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
                     <span className="text-[11px] text-[rgb(var(--color-foreground-muted))]">
                       {formatRelativeTime(message.createdAt)}
                     </span>
