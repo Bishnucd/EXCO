@@ -842,11 +842,16 @@ export async function collectAllModelCandidates(
       })
     );
 
-    // Also include enabled keyless providers (e.g. free OVH endpoints, local Ollama, keyless custom URLs)
+    // Also include enabled keyless providers (e.g. free OVH endpoints, local Ollama, keyless custom URLs),
+    // skipping any provider that already has a saved API key in Keytar/API Keys.
+    const keyedNames = new Set(allKeys.map(k => (k.keyName || '').trim().toLowerCase()).filter(Boolean));
+    const keyedTypes = new Set(allKeys.map(k => k.providerId).filter(Boolean));
     const keylessProviders = dbProviders.filter(
       p =>
         p.enabled !== false &&
         !p.config?.apiKey &&
+        !keyedNames.has((p.name || '').trim().toLowerCase()) &&
+        !(p.type !== 'custom' && keyedTypes.has(p.type)) &&
         (p.type === 'ollama' || (p.type === 'custom' && Boolean(p.config?.baseUrl)))
     );
 

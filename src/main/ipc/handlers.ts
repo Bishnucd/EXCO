@@ -1092,10 +1092,22 @@ export function registerChatHandlers(): void {
         }
 
         const provider = providerManager.getProviderForKeyProfile(cand.providerId, cand.keySecret, cand.keyName);
+        let resolvedSecret = cand.keySecret;
+        if (!resolvedSecret) {
+          const fallbackEntry = getApiKeys().find(
+            (k: ApiKeyEntry) =>
+              k.keyName.trim().toLowerCase() === (cand.keyName || '').trim().toLowerCase() ||
+              k.keyName.trim().toLowerCase() === (cand.providerDisplayName || '').trim().toLowerCase() ||
+              (cand.providerId !== 'custom' && k.providerId === cand.providerId)
+          );
+          if (fallbackEntry) {
+            resolvedSecret = (await resolveKeySecretForRouter(fallbackEntry)) || '';
+          }
+        }
         if (provider) {
           const effectiveBase = profile.baseUrl || cand.baseUrl;
           provider.updateConfig({
-            apiKey: cand.keySecret,
+            apiKey: resolvedSecret,
             ...(effectiveBase ? { baseUrl: effectiveBase } : {}),
           });
         }
@@ -2091,10 +2103,22 @@ export function registerChatHandlers(): void {
         }
 
         const provider = providerManager.getProviderForKeyProfile(cand.providerId, cand.keySecret, cand.keyName);
+        let resolvedSecret = cand.keySecret;
+        if (!resolvedSecret) {
+          const fallbackEntry = getApiKeys().find(
+            (k: ApiKeyEntry) =>
+              k.keyName.trim().toLowerCase() === (cand.keyName || '').trim().toLowerCase() ||
+              k.keyName.trim().toLowerCase() === (cand.providerDisplayName || '').trim().toLowerCase() ||
+              (cand.providerId !== 'custom' && k.providerId === cand.providerId)
+          );
+          if (fallbackEntry) {
+            resolvedSecret = (await resolveKeySecretForRouter(fallbackEntry)) || '';
+          }
+        }
         if (provider) {
           const effectiveBase = profile.baseUrl || cand.baseUrl;
           provider.updateConfig({
-            apiKey: cand.keySecret,
+            apiKey: resolvedSecret,
             ...(effectiveBase ? { baseUrl: effectiveBase } : {}),
           });
         }
