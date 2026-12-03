@@ -2878,6 +2878,17 @@ export function registerProviderHandlers(): void {
       isAvailable: true,
     }));
     clearExcludedModelsForProvider(selectedModels.map((m: any) => m.id));
+    if (selectedModels.length > 0) {
+      try {
+        const allKeys = getApiKeys();
+        const matchingKey = allKeys.find(
+          k => k.keyName.trim().toLowerCase() === provider.name.trim().toLowerCase() || (provider.type !== 'custom' && k.providerId === provider.type)
+        );
+        if (matchingKey && matchingKey.isValid === false) {
+          updateApiKeyValidation(matchingKey.id, true);
+        }
+      } catch {}
+    }
     const updated = updateProvider(provider.id, {
       models: selectedModels,
       config: {
@@ -2935,9 +2946,10 @@ export function registerProviderHandlers(): void {
 
       let models: any[] = [];
       let fetchedFromLive = false;
-      if ((dbProvider?.config as any)?.testedAt && Array.isArray(dbProvider?.models)) {
-        // Respect verified working models from the last background Test sweep
-        models = dbProvider!.models;
+      const hasExplicitExtracted = Boolean((dbProvider?.config as any)?.testedAt && Array.isArray(dbProvider?.models));
+      if (hasExplicitExtracted) {
+        // Respect user-selected / verified models from Extract Models
+        models = dbProvider!.models!;
       } else {
         try {
           models = await Promise.race<any[]>([
@@ -3022,10 +3034,10 @@ export function registerProviderHandlers(): void {
           if (!m || !m.id) return null;
           if (m.isAvailable === false || m.available === false) return null;
           if (isNonChatUtilityModel(m.id, m.name || '')) return null;
-          if (isOpenRouterSource && !isOpenRouterFreeModel(m)) return null;
+          if (!hasExplicitExtracted && isOpenRouterSource && !isOpenRouterFreeModel(m)) return null;
           if (isModelExhausted(entry.id, m.id)) return null;
           const resolvedTier = m.tier || inferModelTier(m, profile, secret);
-          if (resolvedTier === 'paid' && !keyAllowsPaid) {
+          if (!hasExplicitExtracted && resolvedTier === 'paid' && !keyAllowsPaid) {
             return null;
           }
           if (allowedSet && m.id !== 'auto' && !allowedSet.has(String(m.id).toLowerCase())) {

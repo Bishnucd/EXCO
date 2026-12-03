@@ -783,20 +783,21 @@ export async function collectAllModelCandidates(
 
         const keyAllowsPaid = await checkKeyPaidAccess(resolvedProviderId, secret, profile.baseUrl);
         const isOpenRouterSource = resolvedProviderId === 'openrouter' || Boolean(profile.baseUrl?.includes('openrouter.ai'));
+        const hasExplicitExtracted = Boolean((dbProv?.config as any)?.testedAt && Array.isArray(dbProv?.models));
 
         for (const m of rawModels) {
           const mId = String(m?.id || '').trim();
           if (!mId) continue;
           if (m?.isAvailable === false || m?.available === false) continue;
           if (isNonChatUtilityModel(mId, m?.name || '')) continue;
-          if (isOpenRouterSource && !isOpenRouterFreeModel(m)) continue;
+          if (!hasExplicitExtracted && isOpenRouterSource && !isOpenRouterFreeModel(m)) continue;
 
           const dedupeKey = modelKey(entry.id, mId);
           if (seenKeyModel.has(dedupeKey)) continue;
           seenKeyModel.add(dedupeKey);
 
           const resolvedTier = m?.tier || inferModelTier(m, profile, secret);
-          if (resolvedTier === 'paid' && !keyAllowsPaid) continue;
+          if (!hasExplicitExtracted && resolvedTier === 'paid' && !keyAllowsPaid) continue;
 
           const bench = computeModelBenchmarks({
             id: mId,

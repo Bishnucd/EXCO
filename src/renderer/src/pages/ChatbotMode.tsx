@@ -280,11 +280,9 @@ const ChatbotMode: React.FC = () => {
     }
   }, [selectedKeyId, apiKeys]);
 
-  // Load models & token usage whenever selected API key changes
+  // Load models & token usage whenever selected API key changes or on initial mount
   useEffect(() => {
-    if (apiKeys.length > 0 && selectedKeyId) {
-      loadModelsAndUsage(selectedKeyId);
-    }
+    loadModelsAndUsage(selectedKeyId || undefined);
   }, [selectedKeyId, apiKeys.length]);
 
   // Load conversations and API keys on mount
@@ -295,6 +293,7 @@ const ChatbotMode: React.FC = () => {
     const handleKeysUpdate = (ev: Event) => {
       const detail = (ev as CustomEvent<{ keyId?: string }>).detail;
       loadApiKeys(detail?.keyId);
+      loadModelsAndUsage(detail?.keyId);
     };
     const handleModelPrefUpdate = (ev: Event) => {
       const detail = (ev as CustomEvent<{ modelId?: string; workflowMode?: WorkflowSelection }>).detail;
