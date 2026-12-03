@@ -128,8 +128,22 @@ export class OpenAIProvider extends BaseAIProvider {
   }
 
   private resolveBaseUrl(configuredUrl?: string): string {
-    const trimmed = configuredUrl?.trim().replace(/\/+$/, '');
-    if (trimmed) return trimmed;
+    let trimmed = configuredUrl?.trim().replace(/\/+$/, '') || '';
+    if (trimmed) {
+      // Strip accidental { } or %7B %7D braces around path segments (e.g. Cloudflare {account_id})
+      trimmed = trimmed.replace(/(%7B|%7D|\{|\})/gi, '');
+      // Strip pasted full-endpoint suffixes so buildEndpoint never duplicates them
+      trimmed = trimmed
+        .replace(/\/chat\/completions$/i, '')
+        .replace(/\/completions$/i, '')
+        .replace(/\/models$/i, '')
+        .replace(/\/+$/, '');
+      // Normalize Cloudflare Workers AI /ai or /ai/run URLs to OpenAI-compatible /ai/v1
+      if (trimmed.includes('api.cloudflare.com/client/v4/accounts/')) {
+        trimmed = trimmed.replace(/\/ai\/run$/i, '/ai/v1').replace(/\/ai$/i, '/ai/v1');
+      }
+      return trimmed;
+    }
     if (this.config.apiKey) {
       const profile = resolveApiKeyProfile(this.config.apiKey, this.provider.type);
       if (profile.baseUrl) return profile.baseUrl;

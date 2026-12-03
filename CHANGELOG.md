@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.2.6
+
+- **Universal Base URL Normalization**:
+  - Automatically strips accidental `{` / `}` or `%7B` / `%7D` braces (such as Cloudflare `{account_id}`), removes pasted `/chat/completions`, `/completions`, or `/models` suffixes, and converts Cloudflare `/ai` or `/ai/run` URLs to `/ai/v1` so any pasted Base URL works cleanly for model extraction and chat.
+
 ## v0.2.5
 
 - **Z.AI (`/v4`) & Versioned Base URL Fix**:
