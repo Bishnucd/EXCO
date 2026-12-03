@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.2.2
+
+- **Extract Models Selection Popup (All Providers)**:
+  - Clicking **Extract Models** on any provider opens a tick-box popup categorized into **Free** and **Paid** from the provider's official catalog, with a search bar and **Select All** toggles (global and per-category).
+  - Only the ticked models are saved and shown in the chat Model Selector, Auto-router, and Overview.
+- **OpenRouter Free Catalog Filtering**:
+  - OpenRouter defaults strictly to free models (`:free` / `$0` pricing) unless paid models are explicitly ticked.
+- **Failover & Error Isolation**:
+  - Permanently excludes `410 Gone` / decommissioned models (e.g. retired NVIDIA NIM models).
+  - Isolates model-level `Unauthorized` errors on NVIDIA NIM so one restricted model does not disable the entire NVIDIA API key.
+  - Raised failover attempt timeout from 15s to 22s for slower free-tier models.
+
 ## v0.2.1
 
 - **OpenRouter `/v1/credits` Balance Check**:
