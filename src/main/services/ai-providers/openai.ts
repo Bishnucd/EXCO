@@ -152,8 +152,8 @@ export class OpenAIProvider extends BaseAIProvider {
       throw new Error(`No Base URL configured for provider "${this.getName()}". Open Settings > AI Providers to set its Base URL.`);
     }
     const cleanBase = base.replace(/\/+$/, '');
-    // Avoid duplicating /v1 if the user already included /v1 in their Base URL
-    if (cleanBase.endsWith('/v1') && resourcePath.startsWith('/v1/')) {
+    // Avoid duplicating /v1 if the user already included /v1, /v2, /v4, etc. in their Base URL
+    if (/\/v\d+$/i.test(cleanBase) && resourcePath.startsWith('/v1/')) {
       return `${cleanBase}${resourcePath.slice(3)}`;
     }
     return `${cleanBase}${resourcePath}`;
