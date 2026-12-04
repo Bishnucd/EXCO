@@ -3564,8 +3564,19 @@ export function registerApiKeyHandlers(): void {
           if (!rawBase) {
             valid = true;
           } else {
-            const clean = rawBase.trim().replace(/\/+$/, '');
-            const modelsUrl = clean.endsWith('/v1') ? `${clean}/models` : `${clean}/v1/models`;
+            let clean = rawBase
+              .trim()
+              .replace(/\/+$/, '')
+              .replace(/(%7B|%7D|\{|\})/gi, '')
+              .replace(/\/chat\/completions$/i, '')
+              .replace(/\/completions$/i, '')
+              .replace(/\/models$/i, '')
+              .replace(/\/+$/, '');
+            if (clean.includes('api.cloudflare.com/client/v4/accounts/')) {
+              clean = clean.replace(/\/ai\/run$/i, '/ai/v1').replace(/\/ai$/i, '/ai/v1');
+            }
+            const versionedBase = /\/v\d+$/i.test(clean) ? clean : `${clean}/v1`;
+            const modelsUrl = `${versionedBase}/models`;
             let resp = await fetch(modelsUrl, {
               headers: { Authorization: `Bearer ${key}` },
             });
@@ -3574,8 +3585,37 @@ export function registerApiKeyHandlers(): void {
                 headers: { 'x-api-key': key },
               });
             }
-            valid = resp.ok;
-            if (!valid) errorMsg = `Endpoint rejected key (Status ${resp.status})`;
+            if ((resp.status === 404 || resp.status === 405) && modelsUrl !== `${clean}/models`) {
+              const directResp = await fetch(`${clean}/models`, {
+                headers: { Authorization: `Bearer ${key}` },
+              });
+              if (directResp.ok) resp = directResp;
+            }
+            if (resp.status === 405 || resp.status === 404) {
+              // Some providers reject GET /models with 404/405 and only accept POST /chat/completions
+              const chatProbe = await fetch(`${versionedBase}/chat/completions`, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${key}`,
+                },
+                body: JSON.stringify({
+                  model: 'test',
+                  messages: [{ role: 'user', content: 'hi' }],
+                  max_tokens: 1,
+                }),
+              });
+              if (chatProbe.status === 401 || chatProbe.status === 403) {
+                valid = false;
+                errorMsg = `Endpoint rejected key (Status ${chatProbe.status})`;
+              } else {
+                valid = chatProbe.ok || chatProbe.status === 400 || chatProbe.status === 422;
+                if (!valid) errorMsg = `Endpoint rejected key (Status ${chatProbe.status})`;
+              }
+            } else {
+              valid = resp.ok;
+              if (!valid) errorMsg = `Endpoint rejected key (Status ${resp.status})`;
+            }
           }
         }
       } else {
