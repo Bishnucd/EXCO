@@ -339,6 +339,7 @@ export class OpenAIProvider extends BaseAIProvider {
           m?.allowed !== false &&
           m?.entitled !== false &&
           m?.requires_payment !== true &&
+          (!m?.task?.name || /text\s*generation/i.test(String(m.task.name))) &&
           (!Array.isArray(m?.output_modalities) || m.output_modalities.length === 0 || m.output_modalities.includes('text')) &&
           (!Array.isArray(m?.input_modalities) || m.input_modalities.length === 0 || m.input_modalities.includes('text'))
       );
@@ -359,7 +360,9 @@ export class OpenAIProvider extends BaseAIProvider {
 
       return filtered
         .map((m: any) => {
-          const modelId = String(m.id || m.model || m.modelId || m.model_id || m.slug || m.key || m.name || '').trim();
+          const rawId = String(m.id || m.model || m.modelId || m.model_id || m.slug || m.key || m.name || '').trim();
+          const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawId);
+          const modelId = isUuid && typeof m.name === 'string' && m.name.trim() ? m.name.trim() : rawId;
           if (!modelId) return null;
           const contextWindow =
             Number(m.context_window) ||

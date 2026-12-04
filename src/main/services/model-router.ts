@@ -98,6 +98,8 @@ export function isBillingOrAccessError(err: unknown): boolean {
     msg.includes('not allowed') ||
     msg.includes('does not have access') ||
     msg.includes('model_not_found') ||
+    msg.includes('model not found') ||
+    msg.includes('invalid model') ||
     msg.includes('unknown model') ||
     msg.includes('410') ||
     /\bgone\b/i.test(msg) ||
@@ -299,6 +301,8 @@ export function isQuotaOrModelUnavailableError(err: unknown): boolean {
 }
 
 export function isNonChatUtilityModel(modelId: string, modelName = ''): boolean {
+  const cleanId = (modelId || '').trim();
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanId)) return true;
   const text = `${modelId} ${modelName}`.toLowerCase();
   if (text.trim() === 'auto') return false;
   return /(embed|embedqa|nv-embed|bge-|e5-|rerank|nemoretriever|arctic-embed|tts|whisper|transcribe|imagen|veo|dall-e|flux|stable-diffusion|moderation|guard|shield|nemoguard|safeguard|safety|topic-control|content-safety|parse|ocr|deplot|kosmos|audio|speech|realtime|live|robotics|computer-use|deep-research|gliner|pii|detector|synthetic-video|cosmos-|nvclip|riva-translate|ising-|calibration|starcoder2|kling|seedream|seedance|hailuo|ideogram|wan2|flash-image|chatterbox|kokoro|qwen-image|happyhorse|lyria)/.test(
