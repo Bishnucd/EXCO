@@ -3051,7 +3051,10 @@ export function registerProviderHandlers(): void {
         ? new Set(gatewayUsageData.allowedModels.map((x: any) => String(x).toLowerCase()))
         : null;
       const keyAllowsPaid = await checkKeyPaidAccess(resolvedType, secret, baseUrl, gatewayUsageData);
-      const isOpenRouterSource = resolvedType === 'openrouter' || baseUrl.includes('openrouter.ai');
+      const isOpenRouterSource =
+        resolvedType === 'openrouter' ||
+        baseUrl.includes('openrouter.ai') ||
+        baseUrl.includes('api.kilo.ai');
 
       const filteredList = models
         .map(m => {

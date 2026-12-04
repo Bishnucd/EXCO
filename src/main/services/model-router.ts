@@ -97,6 +97,8 @@ export function isBillingOrAccessError(err: unknown): boolean {
     msg.includes('not entitled') ||
     msg.includes('not allowed') ||
     msg.includes('does not have access') ||
+    msg.includes('you need to sign in') ||
+    msg.includes('sign in to use') ||
     msg.includes('model_not_found') ||
     msg.includes('model not found') ||
     msg.includes('invalid model') ||
@@ -786,7 +788,10 @@ export async function collectAllModelCandidates(
         }
 
         const keyAllowsPaid = await checkKeyPaidAccess(resolvedProviderId, secret, profile.baseUrl);
-        const isOpenRouterSource = resolvedProviderId === 'openrouter' || Boolean(profile.baseUrl?.includes('openrouter.ai'));
+        const isOpenRouterSource =
+          resolvedProviderId === 'openrouter' ||
+          Boolean(profile.baseUrl?.includes('openrouter.ai')) ||
+          Boolean(profile.baseUrl?.includes('api.kilo.ai'));
         const hasExplicitExtracted = Boolean((dbProv?.config as any)?.testedAt && Array.isArray(dbProv?.models));
 
         for (const m of rawModels) {
