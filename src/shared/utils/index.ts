@@ -893,7 +893,7 @@ const HINT_PROFILES: Array<{ keywords: string[]; profile: ApiKeyProfile }> = [
   },
   {
     keywords: ['kilo', 'kilocode'],
-    profile: { providerId: 'custom', displayName: 'Kilo Code Gateway', baseUrl: 'https://api.kilocode.ai/api/openrouter', tier: 'free' },
+    profile: { providerId: 'custom', displayName: 'Kilo Gateway', baseUrl: 'https://api.kilo.ai/api/gateway', defaultModel: 'kilo-auto/free', tier: 'free' },
   },
   {
     keywords: ['cloudflare', 'workers'],
@@ -1011,7 +1011,7 @@ export function isOpenRouterFreeModel(model: {
     .trim()
     .toLowerCase();
   if (!idLower) return false;
-  if (idLower.includes(':free') || idLower === 'openrouter/free') return true;
+  if (idLower.includes(':free') || idLower === 'openrouter/free' || idLower === 'kilo-auto/free') return true;
   if (model?.pricing && typeof model.pricing === 'object') {
     const promptCost = Number(model.pricing.prompt);
     const completionCost = Number(model.pricing.completion);
@@ -1061,7 +1061,6 @@ export function inferModelTier(
     displayLower.includes('sambanova') ||
     displayLower.includes('zhipu') ||
     displayLower.includes('z-ai') ||
-    displayLower.includes('kilo') ||
     displayLower.includes('aion') ||
     displayLower.includes('parallel') ||
     displayLower.includes('cloudflare') ||

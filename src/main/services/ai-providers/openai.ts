@@ -343,7 +343,10 @@ export class OpenAIProvider extends BaseAIProvider {
           (!Array.isArray(m?.output_modalities) || m.output_modalities.length === 0 || m.output_modalities.includes('text')) &&
           (!Array.isArray(m?.input_modalities) || m.input_modalities.length === 0 || m.input_modalities.includes('text'))
       );
-      const isOpenRouterEndpoint = this.getType() === 'openrouter' || cleanBase.includes('openrouter.ai');
+      const isFreeTaggedCatalog =
+        this.getType() === 'openrouter' ||
+        cleanBase.includes('openrouter.ai') ||
+        cleanBase.includes('api.kilo.ai');
       const filtered = this.getType() === 'openai'
         ? accessibleList.filter((m: any) => {
             const idStr = String(m?.id || m?.model || m?.modelId || m?.slug || m?.name || '');
@@ -354,7 +357,7 @@ export class OpenAIProvider extends BaseAIProvider {
             }
             return idL.includes('gpt') || /^o[134](-|$)/.test(idL) || idL.startsWith('chatgpt');
           })
-        : isOpenRouterEndpoint && !options?.includePaidOpenRouter
+        : isFreeTaggedCatalog && !options?.includePaidOpenRouter
         ? accessibleList.filter((m: any) => isOpenRouterFreeModel(m))
         : accessibleList;
 
