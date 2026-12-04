@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.2.7
+
+- **Kilo Gateway (`api.kilo.ai/api/gateway`) & Free Catalog Filtering**:
+  - Updated Kilo Gateway Base URL to `https://api.kilo.ai/api/gateway`, recognized `kilo-auto/free` + `:free` models, and automatically excluded models returning `You need to sign in to use this model`.
+- **Cloudflare Workers AI `@cf/` Models & UUID Filtering**:
+  - Resolved Cloudflare `/ai/models/search` internal UUIDs to their `@cf/...` model IDs and filtered catalog entries to `Text Generation` tasks.
+- **API Key Validation (`404`/`405`) & Error Exclusion**:
+  - Normalized Base URLs during key validation with a `POST /chat/completions` auth fallback for endpoints that reject `GET /models` with `404`/`405` (such as Zhipu / Z.AI).
+  - Added `Model not found` (spaces) and `invalid model` to permanent model exclusion for providers like Gonka Broker.
+
 ## v0.2.6
 
 - **Universal Base URL Normalization**:
