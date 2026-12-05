@@ -355,11 +355,17 @@ const skillsApi = {
   search: createInvoke<{ query: string; category?: string; limit?: number }, any[]>('skills:search'),
   list: createInvoke<void, any[]>('skills:list'),
   getRemote: createInvoke<void, any[]>('skills:get-remote'),
-  syncRemote: createInvoke<void, { updated: boolean; totalRemote: number; addedOrUpdated: number; commitSha?: string }>('skills:sync-remote'),
+  getSyncStatus: createInvoke<void, { commitSha: string; syncedAt: number; totalRemote: number; customRepos: Array<{ repo: string; commitSha: string; syncedAt: number; count: number }> }>('skills:sync-status'),
+  syncRemote: createInvoke<{ force?: boolean } | void, { updated: boolean; totalRemote: number; addedOrUpdated: number; removed?: number; commitSha?: string; syncedAt?: number; customUpdated?: boolean; customAddedOrUpdated?: number; customRemoved?: number; syncedRepos?: string[]; error?: string }>('skills:sync-remote'),
   onRemoteSynced: (callback: (data: { updated: boolean; totalRemote: number; addedOrUpdated: number; commitSha?: string }) => void) => {
     const handler = (_event: any, data: any) => callback(data);
     ipcRenderer.on('exco:skills-synced', handler);
     return () => ipcRenderer.removeListener('exco:skills-synced', handler);
+  },
+  onCustomReposSynced: (callback: (data: { updated: boolean; syncedRepos: string[]; addedOrUpdated: number; removed: number; upsertedSkills: any[]; removedIds: string[] }) => void) => {
+    const handler = (_event: any, data: any) => callback(data);
+    ipcRenderer.on('exco:custom-skills-synced', handler);
+    return () => ipcRenderer.removeListener('exco:custom-skills-synced', handler);
   },
 };
 

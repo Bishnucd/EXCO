@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.2.8
+
+- **Duplicate Skills Elimination & `Popular` Pinning (`842` Skills)**:
+  - Stripped the leading `skills/` repository prefix when syncing `Bishnucd/free-ai-skills` and added automatic `v2` cache migration (`exco-remote-skills.json`) so synced skills merge cleanly into their 21 categories instead of creating a duplicate `skills (842)` bucket.
+  - Added cross-source deduplication by normalized ID and skill name in both main (`getActiveSkills`) and renderer (`getResolvedSkills`), prioritized custom user skills, pinned **Popular (50)** to the top, and refreshed bundled `builtInSkills.json` to all `842` skills.
+- **Custom GitHub Repository Auto-Sync & Direct **Check & Update****:
+  - Added incremental background synchronization (`exco-custom-repos-cache.json`) for user-imported GitHub skill repositories (`gh:owner/repo/...`) on startup, every 15 minutes, and when opening the AI Skills page.
+  - Added a live **`GitHub v·<sha>`** badge and **Check & Update** button on the AI Skills page with `cache: 'no-store'` fetching, non-`main` default branch support, and strict GitHub `owner`/`repo` and path-traversal validation.
+
 ## v0.2.7
 
 - **Kilo Gateway (`api.kilo.ai/api/gateway`) & Free Catalog Filtering**:

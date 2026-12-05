@@ -157,7 +157,9 @@ import {
   searchActiveSkills,
   getActiveSkills,
   getRemoteSyncedSkills,
+  getSkillsSyncStatus,
   syncRemoteSkillsFromGitHub,
+  syncCustomReposFromGitHub,
   buildUniversalSkillsPrompt,
 } from '@main/services/skills-registry';
 import {
@@ -4265,25 +4267,47 @@ export function registerSkillHandlers(): void {
     return getRemoteSyncedSkills();
   });
 
-  const runRemoteSkillsSync = async () => {
-    const res = await syncRemoteSkillsFromGitHub();
-    if (res.updated || res.addedOrUpdated > 0) {
-      sendToRenderer('exco:skills-synced', res);
-    }
-    return res;
-  };
-
-  ipcMain.handle('skills:sync-remote', async () => {
-    return await runRemoteSkillsSync();
+  ipcMain.handle('skills:sync-status', () => {
+    return getSkillsSyncStatus();
   });
 
-  // Live background sync from Bishnucd/free-ai-skills on startup and every 30 minutes
+  const runRemoteSkillsSync = async (options?: { force?: boolean }) => {
+    const [builtInRes, customRes] = await Promise.all([
+      syncRemoteSkillsFromGitHub(options),
+      syncCustomReposFromGitHub(),
+    ]);
+    if (builtInRes.updated || builtInRes.addedOrUpdated > 0) {
+      sendToRenderer('exco:skills-synced', builtInRes);
+    }
+    if (customRes.updated || customRes.addedOrUpdated > 0 || customRes.removed > 0) {
+      sendToRenderer('exco:custom-skills-synced', customRes);
+    }
+    return {
+      updated: builtInRes.updated || customRes.updated,
+      totalRemote: builtInRes.totalRemote,
+      addedOrUpdated: builtInRes.addedOrUpdated + customRes.addedOrUpdated,
+      removed: (builtInRes.removed || 0) + customRes.removed,
+      commitSha: builtInRes.commitSha,
+      syncedAt: builtInRes.syncedAt,
+      customUpdated: customRes.updated,
+      customAddedOrUpdated: customRes.addedOrUpdated,
+      customRemoved: customRes.removed,
+      syncedRepos: customRes.syncedRepos,
+      error: builtInRes.error,
+    };
+  };
+
+  ipcMain.handle('skills:sync-remote', async (_event, options?: { force?: boolean }) => {
+    return await runRemoteSkillsSync(options);
+  });
+
+  // Live background sync from Bishnucd/free-ai-skills and user-imported GitHub repos on startup and every 15 minutes
   setTimeout(() => {
     void runRemoteSkillsSync();
   }, 3000);
   setInterval(() => {
     void runRemoteSkillsSync();
-  }, 30 * 60_000);
+  }, 15 * 60_000);
 }
 
 // ============================================================================

@@ -11,6 +11,7 @@ import {
   FileCode2,
   FolderPlus,
   RotateCcw,
+  RefreshCw,
   Edit2,
   Sparkles,
 } from 'lucide-react';
@@ -20,6 +21,7 @@ import {
   savePersistedSkillsState,
   getResolvedSkills,
   getBuiltInSkillCategories,
+  hydrateRemoteSkills,
   parseSkillMarkdown,
   type SkillItem,
   type CustomList,
@@ -116,11 +118,58 @@ export const SkillsSection: React.FC<SkillsSectionProps> = ({
   showNotice,
 }) => {
   const [skillsState, setSkillsState] = useState(() => loadPersistedSkillsState());
-  const [, setRemoteSyncTick] = useState(0);
+  const [remoteSyncTick, setRemoteSyncTick] = useState(0);
+  const [syncStatus, setSyncStatus] = useState<{
+    commitSha: string;
+    syncedAt: number;
+    totalRemote: number;
+    customRepos: Array<{ repo: string; commitSha: string; syncedAt: number; count: number }>;
+  } | null>(null);
+  const [syncingRepos, setSyncingRepos] = useState(false);
+
+  const refreshSyncStatus = async () => {
+    try {
+      const status = await (window as any).exco?.skills?.getSyncStatus?.();
+      if (status) setSyncStatus(status);
+      return status;
+    } catch {
+      return null;
+    }
+  };
+
   useEffect(() => {
-    const onUpdated = () => setRemoteSyncTick(t => t + 1);
+    let cancelled = false;
+    const init = async () => {
+      await hydrateRemoteSkills();
+      const status = await refreshSyncStatus();
+      if (cancelled) return;
+      // Auto-check GitHub when Skills page opens if stale (> 60s since last sync)
+      if (!status?.syncedAt || Date.now() - status.syncedAt > 60_000) {
+        setSyncingRepos(true);
+        try {
+          const res = await (window as any).exco?.skills?.syncRemote?.();
+          if (!cancelled && res && (res.updated || res.addedOrUpdated > 0)) {
+            await hydrateRemoteSkills();
+          }
+          if (!cancelled) await refreshSyncStatus();
+        } catch {
+        } finally {
+          if (!cancelled) setSyncingRepos(false);
+        }
+      }
+    };
+    void init();
+
+    const onUpdated = () => {
+      setSkillsState(loadPersistedSkillsState());
+      setRemoteSyncTick(t => t + 1);
+      void refreshSyncStatus();
+    };
     window.addEventListener('exco:skills-updated', onUpdated);
-    return () => window.removeEventListener('exco:skills-updated', onUpdated);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('exco:skills-updated', onUpdated);
+    };
   }, []);
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
@@ -159,9 +208,9 @@ export const SkillsSection: React.FC<SkillsSectionProps> = ({
     });
   };
 
-  const resolvedSkills = useMemo(() => getResolvedSkills(skillsState), [skillsState]);
+  const resolvedSkills = useMemo(() => getResolvedSkills(skillsState), [skillsState, remoteSyncTick]);
   const activeCount = useMemo(() => resolvedSkills.filter(s => s.enabled).length, [resolvedSkills]);
-  const builtInCategories = useMemo(() => getBuiltInSkillCategories(), []);
+  const builtInCategories = useMemo(() => getBuiltInSkillCategories(), [remoteSyncTick]);
 
   const customCategoriesList = useMemo(() => {
     const builtInSet = new Set(builtInCategories);
@@ -193,7 +242,11 @@ export const SkillsSection: React.FC<SkillsSectionProps> = ({
     }
     return Array.from(map.entries())
       .filter(([cat, count]) => count > 0 || customCatSet.has(cat))
-      .sort((a, b) => a[0].localeCompare(b[0]));
+      .sort((a, b) => {
+        if (a[0] === 'Popular') return -1;
+        if (b[0] === 'Popular') return 1;
+        return a[0].localeCompare(b[0]);
+      });
   }, [resolvedSkills, builtInCategories, skillsState.customCategories]);
 
   const filteredSkills = useMemo(() => {
@@ -217,7 +270,11 @@ export const SkillsSection: React.FC<SkillsSectionProps> = ({
       bucket.push(skill);
       map.set(skill.category, bucket);
     }
-    return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+    return Array.from(map.entries()).sort((a, b) => {
+      if (a[0] === 'Popular') return -1;
+      if (b[0] === 'Popular') return 1;
+      return a[0].localeCompare(b[0]);
+    });
   }, [filteredSkills]);
 
   const toggleSkillEnabled = (id: string, enabled: boolean) => {
@@ -288,6 +345,7 @@ export const SkillsSection: React.FC<SkillsSectionProps> = ({
                 categorySlug: cat.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
                 description: fullDescription,
                 content: form.content.trim() || `# ${cleanName}\n\n${fullDescription}`,
+                locallyEdited: true,
               }
             : s
         ),
@@ -371,18 +429,22 @@ export const SkillsSection: React.FC<SkillsSectionProps> = ({
   const handleImportGithubRepo = async () => {
     const rawUrl = form.githubUrl.trim();
     const match = rawUrl.match(/github\.com\/([^/\s]+)\/([^/\s#?]+)/i);
-    if (!match) {
+    const owner = match?.[1] || '';
+    const repo = (match?.[2] || '').replace(/\.git$/i, '');
+    const isSafeSlug = (val: string) => /^[A-Za-z0-9_.-]+$/.test(val) && val !== '.' && val !== '..';
+    if (!match || !isSafeSlug(owner) || !isSafeSlug(repo)) {
       showNotice('error', 'Enter a valid GitHub repository URL (e.g. https://github.com/owner/repo).');
       return;
     }
-    const owner = match[1];
-    const repo = match[2].replace(/\.git$/i, '');
     setImportingRepo(true);
     try {
       let treeData: any = null;
       let branchUsed = 'main';
       for (const branch of ['HEAD', 'main', 'master']) {
-        const resp = await fetch(`https://api.github.com/repos/${owner}/${repo}/git/trees/${branch}?recursive=1`);
+        const resp = await fetch(
+          `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${branch}?recursive=1`,
+          { cache: 'no-store' }
+        );
         if (resp.ok) {
           treeData = await resp.json();
           branchUsed = branch === 'HEAD' ? 'main' : branch;
@@ -394,7 +456,12 @@ export const SkillsSection: React.FC<SkillsSectionProps> = ({
       }
 
       const mdPaths: string[] = treeData.tree
-        .filter((node: any) => node.type === 'blob' && /(^|\/)SKILL\.md$/i.test(node.path))
+        .filter((node: any) => {
+          if (node?.type !== 'blob' || typeof node.path !== 'string') return false;
+          if (node.path.startsWith('/') || node.path.includes('\\') || node.path.includes('\0')) return false;
+          if (node.path.split('/').some((seg: string) => seg === '' || seg === '.' || seg === '..')) return false;
+          return /(^|\/)SKILL\.md$/i.test(node.path);
+        })
         .map((node: any) => node.path);
 
       if (mdPaths.length === 0) {
@@ -403,12 +470,15 @@ export const SkillsSection: React.FC<SkillsSectionProps> = ({
 
       const fetched: SkillItem[] = [];
       const batchSize = 20;
-      const targets = mdPaths.slice(0, 200);
+      const targets = mdPaths.slice(0, 500);
+      const refUsed = String(treeData.sha || branchUsed);
+      const isCompleteRepoTree = !treeData.truncated && mdPaths.length <= 500;
       for (let i = 0; i < targets.length; i += batchSize) {
         const chunk = targets.slice(i, i + batchSize);
         const results = await Promise.all(
           chunk.map(async (relPath) => {
-            const rawResp = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/${branchUsed}/${relPath}`);
+            const encodedPath = relPath.split('/').map(encodeURIComponent).join('/');
+            const rawResp = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/${refUsed}/${encodedPath}`);
             if (!rawResp.ok) return null;
             const rawText = await rawResp.text();
             const parts = relPath.split('/');
@@ -437,24 +507,94 @@ export const SkillsSection: React.FC<SkillsSectionProps> = ({
         throw new Error('Failed to download SKILL.md contents from GitHub.');
       }
 
+      const repoPrefix = `gh:${owner}/${repo}/`;
+      const fetchedById = new Map(fetched.map(f => [f.id, f]));
+      let addedCount = 0;
+      let updatedCount = 0;
+
       updateSkillsState(prev => {
-        const existingIds = new Set(prev.customSkills.map(s => s.id));
-        const deletedSet = new Set(prev.deletedIds);
-        const mergedNew = fetched.filter(f => !existingIds.has(f.id));
+        const seen = new Set<string>();
+        const nextExisting: SkillItem[] = [];
+
+        for (const existing of prev.customSkills) {
+          if (existing.id.startsWith(repoPrefix)) {
+            const replacement = fetchedById.get(existing.id);
+            if (replacement) {
+              seen.add(existing.id);
+              const changed =
+                existing.name !== replacement.name ||
+                existing.category !== replacement.category ||
+                existing.description !== replacement.description ||
+                existing.content !== replacement.content ||
+                (existing.license || '') !== (replacement.license || '') ||
+                Boolean(existing.locallyEdited);
+              if (changed) updatedCount++;
+              nextExisting.push(replacement);
+            } else if (!isCompleteRepoTree || existing.locallyEdited) {
+              seen.add(existing.id);
+              nextExisting.push(existing);
+            }
+          } else {
+            seen.add(existing.id);
+            nextExisting.push(existing);
+          }
+        }
+
+        const mergedNew = fetched.filter(f => !seen.has(f.id));
+        addedCount = mergedNew.length;
         return {
           ...prev,
-          customSkills: [...mergedNew, ...prev.customSkills],
-          deletedIds: prev.deletedIds.filter(id => !deletedSet.has(id) || !fetched.some(f => f.id === id)),
+          customSkills: [...mergedNew, ...nextExisting],
+          deletedIds: prev.deletedIds.filter(id => !fetchedById.has(id)),
         };
       });
 
       setForm(f => ({ ...f, githubUrl: '' }));
       setShowAddModal(false);
-      showNotice('success', `Imported ${fetched.length} skills from ${owner}/${repo}.`);
+      showNotice(
+        'success',
+        `Synced ${fetched.length} skills from ${owner}/${repo} (${addedCount} new, ${updatedCount} updated). Auto-updates enabled.`
+      );
     } catch (err: any) {
       showNotice('error', err?.message || 'GitHub import failed.');
     } finally {
       setImportingRepo(false);
+    }
+  };
+
+  const handleSyncAllGithubSkills = async () => {
+    setSyncingRepos(true);
+    try {
+      const res = await (window as any).exco?.skills?.syncRemote?.({ force: true });
+      if (!res) {
+        showNotice('error', 'GitHub skills sync is unavailable.');
+        return;
+      }
+      await hydrateRemoteSkills();
+      await refreshSyncStatus();
+
+      if (res.error && !res.updated) {
+        showNotice('error', res.error);
+        return;
+      }
+
+      const shortSha = res.commitSha ? res.commitSha.slice(0, 7) : 'latest';
+      const totalChanges = (res.addedOrUpdated || 0) + (res.removed || 0) + (res.customRemoved || 0);
+      if (res.updated || totalChanges > 0) {
+        showNotice(
+          'success',
+          `Downloaded GitHub skills v·${shortSha} (${res.addedOrUpdated || 0} updated${res.removed ? `, ${res.removed} removed` : ''}).`
+        );
+      } else {
+        showNotice(
+          'success',
+          `Already on latest GitHub version (v·${shortSha} · ${res.totalRemote || 0} skills).`
+        );
+      }
+    } catch (err: any) {
+      showNotice('error', err?.message || 'Failed to check GitHub for skill updates.');
+    } finally {
+      setSyncingRepos(false);
     }
   };
 
@@ -567,13 +707,31 @@ export const SkillsSection: React.FC<SkillsSectionProps> = ({
           <div className="flex items-center gap-2 flex-wrap">
             <h3 className="text-sm font-semibold text-[rgb(var(--color-foreground))]">AI Skills Library</h3>
             <span className="badge badge-success text-xs whitespace-nowrap">{activeCount} Active</span>
+            {syncStatus?.commitSha && (
+              <span
+                className="px-2 py-0.5 rounded-full text-[11px] font-mono border border-[rgb(var(--color-border))] bg-[rgb(var(--color-surface))] text-[rgb(var(--color-foreground-muted))]"
+                title={`GitHub commit ${syncStatus.commitSha} · ${syncStatus.totalRemote} synced skills${syncStatus.syncedAt ? ` · Checked ${new Date(syncStatus.syncedAt).toLocaleTimeString()}` : ''}`}
+              >
+                GitHub v·{syncStatus.commitSha.slice(0, 7)}
+              </span>
+            )}
           </div>
           <p className="text-xs text-[rgb(var(--color-foreground-muted))]">
-            Built-in from Bishnucd/free-ai-skills + custom SKILL.md workflows — toggle or delete any skill anytime.
+            Auto-syncs live from Bishnucd/free-ai-skills + custom GitHub repos — click Check & Update anytime.
           </p>
         </div>
 
         <div className="flex items-center gap-2 flex-shrink-0 flex-wrap">
+          <button
+            type="button"
+            onClick={handleSyncAllGithubSkills}
+            disabled={syncingRepos}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[rgb(var(--color-border))] bg-[rgb(var(--color-surface))] text-[rgb(var(--color-foreground))] hover:bg-[rgb(var(--color-surface-hover))] disabled:opacity-50"
+            title="Check GitHub right now and download the latest skills version"
+          >
+            <RefreshCw className={cn('w-3.5 h-3.5', syncingRepos && 'animate-spin')} />
+            <span>{syncingRepos ? 'Checking...' : 'Check & Update'}</span>
+          </button>
           {skillsState.deletedIds.length > 0 && (
             <button
               type="button"

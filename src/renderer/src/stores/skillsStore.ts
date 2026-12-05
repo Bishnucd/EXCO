@@ -11,6 +11,7 @@ export interface SkillItem {
   content: string;
   builtIn?: boolean;
   sourceRepo?: string;
+  locallyEdited?: boolean;
 }
 
 export type CustomListScope = 'api-keys' | 'plugins' | 'skills';
@@ -41,10 +42,7 @@ let remoteSyncedSkills: SkillItem[] = [];
 
 function getMergedBuiltInSkills(): SkillItem[] {
   if (remoteSyncedSkills.length === 0) return BUILT_IN_SKILLS;
-  const byId = new Map<string, SkillItem>();
-  for (const s of BUILT_IN_SKILLS) byId.set(s.id, s);
-  for (const r of remoteSyncedSkills) byId.set(r.id, r);
-  return Array.from(byId.values());
+  return remoteSyncedSkills;
 }
 
 export async function hydrateRemoteSkills(): Promise<SkillItem[]> {
@@ -58,11 +56,69 @@ export async function hydrateRemoteSkills(): Promise<SkillItem[]> {
   return remoteSyncedSkills;
 }
 
+export function applySyncedCustomRepoDelta(payload: {
+  upsertedSkills?: SkillItem[];
+  removedIds?: string[];
+}): boolean {
+  const upsertedList = Array.isArray(payload?.upsertedSkills) ? payload.upsertedSkills : [];
+  const removedList = Array.isArray(payload?.removedIds) ? payload.removedIds : [];
+  if (upsertedList.length === 0 && removedList.length === 0) return false;
+
+  const current = loadPersistedSkillsState();
+  const deletedSet = new Set(current.deletedIds);
+  const removedSet = new Set(removedList);
+  const upsertedById = new Map<string, SkillItem>();
+  for (const s of upsertedList) {
+    if (s && s.id) upsertedById.set(s.id, s);
+  }
+
+  let changed = false;
+  const nextCustomSkills: SkillItem[] = [];
+
+  for (const existing of current.customSkills) {
+    if (removedSet.has(existing.id) && !existing.locallyEdited) {
+      changed = true;
+      continue;
+    }
+    const replacement = upsertedById.get(existing.id);
+    if (replacement) {
+      upsertedById.delete(existing.id);
+      if (!existing.locallyEdited) {
+        nextCustomSkills.push(replacement);
+        changed = true;
+        continue;
+      }
+    }
+    nextCustomSkills.push(existing);
+  }
+
+  const additions: SkillItem[] = [];
+  for (const candidate of upsertedById.values()) {
+    if (!deletedSet.has(candidate.id)) {
+      additions.push(candidate);
+      changed = true;
+    }
+  }
+
+  if (!changed) return false;
+
+  const nextState: PersistedSkillsState = {
+    ...current,
+    customSkills: [...additions, ...nextCustomSkills],
+  };
+  savePersistedSkillsState(nextState);
+  window.dispatchEvent(new CustomEvent('exco:skills-updated'));
+  return true;
+}
+
 if (typeof window !== 'undefined') {
   void hydrateRemoteSkills();
   try {
     (window as any).exco?.skills?.onRemoteSynced?.(() => {
       void hydrateRemoteSkills();
+    });
+    (window as any).exco?.skills?.onCustomReposSynced?.((delta: { upsertedSkills?: SkillItem[]; removedIds?: string[] }) => {
+      applySyncedCustomRepoDelta(delta);
     });
   } catch {}
 }
@@ -164,13 +220,24 @@ export function savePersistedSkillsState(state: PersistedSkillsState): void {
 export function getResolvedSkills(state: PersistedSkillsState): Array<SkillItem & { enabled: boolean }> {
   const deletedSet = new Set(state.deletedIds);
   const disabledSet = new Set(state.disabledIds);
-  const combined = [...state.customSkills, ...getMergedBuiltInSkills()];
-  return combined
-    .filter(skill => !deletedSet.has(skill.id))
-    .map(skill => ({
+  const seenIds = new Set<string>();
+  const seenNames = new Set<string>();
+  const resolved: Array<SkillItem & { enabled: boolean }> = [];
+
+  for (const skill of [...state.customSkills, ...getMergedBuiltInSkills()]) {
+    if (!skill?.id || deletedSet.has(skill.id)) continue;
+    const normId = skill.id.replace(/^skills\//i, '').toLowerCase();
+    const normName = (skill.name || '').trim().toLowerCase();
+    if (seenIds.has(normId)) continue;
+    if (normName && seenNames.has(normName)) continue;
+    seenIds.add(normId);
+    if (normName) seenNames.add(normName);
+    resolved.push({
       ...skill,
       enabled: !disabledSet.has(skill.id),
-    }));
+    });
+  }
+  return resolved;
 }
 
 export function loadCustomLists(): Record<CustomListScope, CustomList[]> {
